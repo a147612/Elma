@@ -71,9 +71,16 @@ def put_result(url, result):
         print(f'result uploaded ({len(body)} bytes, HTTP {r.status})', flush=True)
 
 
-def recognise(pdf, lang):
-    out = os.path.join(WORK, 'out')
+def recognise(pdf, lang, text=True):
+    """One Audiveris run. text=False hides the OCR data, so Audiveris skips
+    lyrics, titles and tempo words (its text step can crash on odd marks)."""
+    out = os.path.join(WORK, 'out' if text else 'out-notext')
     os.makedirs(out, exist_ok=True)
+    env = dict(os.environ)
+    if not text:
+        empty = os.path.join(WORK, 'no-tessdata')
+        os.makedirs(empty, exist_ok=True)
+        env['TESSDATA_PREFIX'] = empty
     cmd = [
         AUDIVERIS, '-batch', '-transcribe', '-export',
         '-output', out,
@@ -82,12 +89,24 @@ def recognise(pdf, lang):
     ]
     print('running:', ' '.join(cmd[:-1]), '<score.pdf>', flush=True)
     started = time.time()
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20 * 60)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=14 * 60, env=env)
     log = proc.stdout.decode('utf-8', 'replace')
     print(log[-20000:], flush=True)
     files = sorted(glob.glob(os.path.join(out, '**', '*.mxl'), recursive=True))
     sheets = len(re.findall(r'(?i)\bsheet\s*#?\d+', log)) or None
     return files, log, proc.returncode, round(time.time() - started), sheets
+
+
+def recognise_best(pdf, lang):
+    """Try with text first; if that yields nothing, try again without it."""
+    files, log, code, secs, sheets = recognise(pdf, lang)
+    if files:
+        return files, log, code, secs, False
+    print('no result with text recognition; trying again without it', flush=True)
+    files2, log2, code2, secs2, _ = recognise(pdf, lang, text=False)
+    if files2:
+        return files2, log2, code2, secs + secs2, True
+    return files, log, code, secs + secs2, False
 
 
 def note_count(mxl_path):
@@ -106,8 +125,10 @@ def version():
         return None
 
 
-def build_result(files, log, code, secs):
+def build_result(files, log, code, secs, textless=False):
     base = {'v': 1, 'secs': secs, 'audiveris': version(), 'log': log[-4000:]}
+    if textless:
+        base['textless'] = True
     if not files:
         reason = '沒有辨識出樂譜（可能不是五線譜，或解析度太低）。'
         if code != 0:
@@ -137,15 +158,14 @@ def main():
         try:
             pdf = os.path.join(WORK, 'score.pdf')
             fetch(inputs['src'], pdf)
-            files, log, code, secs, _ = recognise(pdf, lang)
-            result = build_result(files, log, code, secs)
+            result = build_result(*recognise_best(pdf, lang))
         except Exception as e:  # noqa: BLE001
             result = {'v': 1, 'ok': False, 'error': f'{type(e).__name__}: {e}'[:500]}
         put_result(dst, result)
         print('ok' if result.get('ok') else f"failed: {result.get('error')}")
         return
-    files, log, code, secs, _ = recognise(os.path.join(HERE, 'selftest.pdf'), 'eng+jpn')
-    result = build_result(files, log, code, secs)
+    files, log, code, secs, textless = recognise_best(os.path.join(HERE, 'selftest.pdf'), 'eng+jpn')
+    result = build_result(files, log, code, secs, textless)
     summary = {k: v for k, v in result.items() if k not in ('mxl', 'log')}
     for path in files:
         notes, measures = note_count(path)
