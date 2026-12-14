@@ -90,7 +90,7 @@ export function useAnnotEditing(scoreId: string, pages: Map<number, AnnotItem[]>
 
 const NAME_ORDER: NoteNames[] = ['ja', 'solfege', 'letter', 'off'];
 const CHIP_LAYERS: AnnotLayer[] = ['fingering', 'highlight', 'pen', 'cover'];
-const DOT: Record<AnnotLayer, keyof Palette> = { fingering: 'fing', highlight: 'yellow', pen: 'warm', cover: 'ink', names: 'name' };
+const DOT: Record<AnnotLayer, keyof Palette> = { fingering: 'fing', highlight: 'yellow', pen: 'warm', cover: 'ink', names: 'name', suggest: 'green' };
 
 /** Toggle chips for annotation layers, plus the note-name style chip. */
 export function LayerChips({
@@ -120,8 +120,8 @@ export function LayerChips({
     for (const items of pages.values()) for (const i of items) s.add(layerOf(i));
     return s;
   }, [pages]);
-  // Correction tape only shows a chip once there is some.
-  const layers = CHIP_LAYERS.filter((l) => l !== 'cover' || present.has('cover'));
+  // Correction tape and エルマ 建議 only show a chip once there is some.
+  const layers = [...CHIP_LAYERS.filter((l) => l !== 'cover' || present.has('cover')), ...(present.has('suggest') ? (['suggest'] as AnnotLayer[]) : [])];
   const toggle = (l: AnnotLayer) => {
     void setHiddenLayers(scoreId, hidden.includes(l) ? hidden.filter((x) => x !== l) : [...hidden, l]);
   };

@@ -1,0 +1,8 @@
+# Supabase CLI settings for the エルマ MCP server (see README › Claude 連線).
+# Only the Edge Function is managed here; the database schema is in
+# supabase/migrations and applied by .github/workflows/deploy-mcp.yml.
+project_id = "elma"
+
+[functions.elma-mcp]
+# Claude connects with the personal link token, not a Supabase sign-in.
+verify_jwt = false

@@ -7,6 +7,10 @@ name: OMR
 # The app passes two short-lived signed links to its private Supabase storage:
 # one to download the score, one to upload the result. They are read from the
 # event file and masked, so they never show in the public log.
+#
+# The エルマ MCP server (supabase/functions/elma-mcp) starts it too, with
+# `extra: mei`: then the result also carries the MEI the app would make, so
+# the server can attach it without an engraving engine of its own.
 
 on:
   workflow_dispatch:
@@ -15,7 +19,7 @@ on:
         description: Job id (from the app)
         required: true
       src:
-        description: Signed download link of the score PDF
+        description: Signed download link of the score PDF (or of page photos, one per line)
         required: true
       dst:
         description: Signed upload link for the result JSON
@@ -24,9 +28,13 @@ on:
         description: OCR languages for lyrics and text
         required: false
         default: eng+jpn
+      extra:
+        description: "mei = also convert the result to MEI (for the MCP server)"
+        required: false
+        default: ''
   push:
     branches: ['claude/**']
-    paths: ['.github/workflows/omr.yml', 'scripts/omr/**']
+    paths: ['.github/workflows/omr.yml', 'scripts/omr/**', 'src/lib/music/musicxml.ts', 'src/lib/music/verovioCore.ts']
 
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('辨識 {0}', inputs.job) || 'OMR self-test' }}
 
@@ -46,12 +54,14 @@ jobs:
         with:
           sparse-checkout: |
             scripts/omr
+            src/lib/music
+            package-lock.json
             .env
           sparse-checkout-cone-mode: false
 
       - name: Hide the job links
         if: github.event_name == 'workflow_dispatch'
-        run: python3 -c "import json,os;i=json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('inputs') or {};[print('::add-mask::'+i[k]) for k in ('src','dst') if i.get(k)]"
+        run: python3 -c "import json,os;i=json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('inputs') or {};[print('::add-mask::'+l.strip()) for k in ('src','dst') for l in (i.get(k) or '').splitlines() if l.strip()]"
 
       - name: Cache Audiveris
         id: cache
@@ -90,8 +100,28 @@ jobs:
         # staves of a piano part, and chord names, which Audiveris misreads.
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr python3-pil python3-numpy
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr python3-pil python3-numpy poppler-utils
           tesseract --version | head -1
+
+      - uses: actions/setup-node@v4
+        if: github.event_name != 'workflow_dispatch' || inputs.extra == 'mei'
+        with:
+          node-version: 22
+
+      - name: Prepare MEI converter
+        # The app's own MusicXML → MEI code and Verovio version (from
+        # package-lock.json), bundled into one script; see to-mei.ts.
+        if: github.event_name != 'workflow_dispatch' || inputs.extra == 'mei'
+        # A job still recognises without it (the app then converts the result).
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          mkdir -p ~/mei && cd ~/mei
+          ver() { node -p "require('$GITHUB_WORKSPACE/package-lock.json').packages['node_modules/$1'].version"; }
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund --loglevel=error "verovio@$(ver verovio)" "fflate@$(ver fflate)" "esbuild@$(ver esbuild)"
+          NODE_PATH=$HOME/mei/node_modules npx esbuild "$GITHUB_WORKSPACE/scripts/omr/to-mei.ts" --bundle --platform=node --format=esm \
+            --external:verovio --outfile=$HOME/mei/to-mei.mjs --log-level=warning
+          echo "MEI_CONVERTER=$HOME/mei/to-mei.mjs" >> "$GITHUB_ENV"
 
       - name: Recognise
         env:

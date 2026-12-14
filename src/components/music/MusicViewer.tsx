@@ -45,6 +45,7 @@ import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
 import { PageButton, PageJumpSheet } from '../viewer/PageJump';
 import { scoreMeta } from '../../lib/scoreText';
 import { getBlob } from '../../lib/sync/sync';
+import { resolveSuggestions, SuggestLayer, SuggestPop, SuggestSummary } from './Suggestions';
 
 const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
@@ -466,7 +467,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const commitAnnot = (n: number, next: AnnotItem[]) => {
     const b = boxes.current.get(n);
     if (!b) return;
-    const after = mergePage(annAll, b, next);
+    // エルマ 建議 are drawn apart from the marks being edited: keep them as they are.
+    const after = mergePage(annAll, b, [...next, ...(suggItems.get(n) ?? NO_ITEMS)]);
     annUndo.current.push({ before: annAll, after });
     annRedo.current = [];
     void savePageItems(score.id, 0, after);
@@ -486,14 +488,28 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     void savePageItems(score.id, 0, s.after);
     bump((x) => x + 1);
   };
-  const pageItems = useMemo(() => {
+  const [pageItems, suggItems] = useMemo(() => {
     const m = new Map<number, AnnotItem[]>();
-    for (const [n, b] of boxes.current) m.set(n, toPage(annAll, b));
-    return m;
+    const sg = new Map<number, AnnotItem[]>();
+    for (const [n, b] of boxes.current) {
+      const all = toPage(annAll, b);
+      m.set(n, all.filter((i) => !i.s));
+      sg.set(n, all.filter((i) => i.s));
+    }
+    return [m, sg];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annAll, boxRev]);
+  const showSugg = !hidden.includes('suggest') && !annotating && !editing;
+  const [sugg, setSugg] = useState<{ id: string; x: number; y: number } | null>(null);
+  const suggItem = sugg ? annAll.find((i) => i.id === sugg.id && i.s) : undefined;
 
-  const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) =>
+  const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
+    <>
+      {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
+      {annotOverlay(n, sz)}
+    </>
+  );
+  const annotOverlay = (n: number, sz: { w: number; h: number; aspect: number }) =>
     annotating || (pageItems.get(n)?.length ?? 0) > 0 ? (
       <AnnotOverlay
         page={n}
@@ -571,6 +587,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       return;
     }
     if (annotating || !tap) return;
+    const sg = s.target?.closest?.('[data-sugg]');
+    if (sg) {
+      setSugg({ id: sg.getAttribute('data-sugg')!, x: e.clientX, y: e.clientY });
+      return;
+    }
     const markEl = s.target?.closest?.(MARKS);
     const kind = markEl && markKind(markEl);
     if (kind) {
@@ -941,7 +962,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             ) : tab === 'annot' && annotating ? (
               annotBar('panel')
             ) : (
-              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
+              <MusicInfo score={score} annot={annAll} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
           </aside>
         )}
@@ -970,6 +991,23 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           </button>
           <div className="pop__scrim" onClick={() => setMark(null)} />
         </div>
+      )}
+
+      {sugg && suggItem && (
+        <SuggestPop
+          item={suggItem}
+          x={sugg.x}
+          y={sugg.y}
+          onClose={() => setSugg(null)}
+          onAccept={() => {
+            setSugg(null);
+            void resolveSuggestions(score.id, annAll, [suggItem.id], 'accept');
+          }}
+          onDelete={() => {
+            setSugg(null);
+            void resolveSuggestions(score.id, annAll, [suggItem.id], 'delete');
+          }}
+        />
       )}
 
       {editing && !showPanel && <div className="edit-sheet">{editPanel}</div>}
@@ -1008,6 +1046,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           <div className="info-sheet">
             <MusicInfo
               score={score}
+              annot={annAll}
               onEdit={() => (setInfoSheet(false), setInfoOpen(true))}
               onDownload={() => void download()}
               onExport={() => (setInfoSheet(false), setExporting(true))}
@@ -1034,7 +1073,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   );
 }
 
-function MusicInfo({ score, onEdit, onDownload, onExport, onOriginal, onRerun }: { score: Score; onEdit: () => void; onDownload: () => void; onExport: () => void; onOriginal?: () => void; onRerun?: () => void }) {
+function MusicInfo({ score, annot, onEdit, onDownload, onExport, onOriginal, onRerun }: { score: Score; annot: AnnotItem[]; onEdit: () => void; onDownload: () => void; onExport: () => void; onOriginal?: () => void; onRerun?: () => void }) {
   const cats = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const rows: [string, React.ReactNode][] = [
@@ -1059,16 +1098,17 @@ function MusicInfo({ score, onEdit, onDownload, onExport, onOriginal, onRerun }:
         download={onDownload}
         musicMode
         extra={
-          onRerun &&
-          score.music?.from === 'omr' &&
-          score.omr?.status !== 'running' && (
-            <div className="rerun">
-              <span className="hint">辨識結果怪怪的？辨識程式更新後，可以用原譜重新辨識一次。</span>
-              <button className="btn btn--small" onClick={onRerun}>
-                重新辨識
-              </button>
-            </div>
-          )
+          <>
+            <SuggestSummary scoreId={score.id} all={annot} />
+            {onRerun && score.music?.from === 'omr' && score.omr?.status !== 'running' && (
+              <div className="rerun">
+                <span className="hint">辨識結果怪怪的？辨識程式更新後，可以用原譜重新辨識一次。</span>
+                <button className="btn btn--small" onClick={onRerun}>
+                  重新辨識
+                </button>
+              </div>
+            )}
+          </>
         }
       />
     </>

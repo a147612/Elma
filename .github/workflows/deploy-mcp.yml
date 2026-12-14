@@ -1,0 +1,121 @@
+name: Deploy エルマ MCP
+
+# Puts the エルマ MCP server (src/mcp → supabase/functions/elma-mcp) and its
+# table (supabase/migrations/0002_mcp.sql) on the Supabase project, so Claude
+# can connect through 設定 › Claude 連線.
+#
+# One-time setup (README › Claude 連線): a Supabase access token scoped to
+# this project, saved as the secret SUPABASE_ACCESS_TOKEN of the environment
+# "supabase", which only the main branch may use. Without it this workflow
+# only builds and says what is missing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/mcp/**'
+      - 'src/lib/music/**'
+      - 'src/lib/types.ts'
+      - 'supabase/**'
+      - 'scripts/build-mcp.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/deploy-mcp.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-mcp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_REF: fbevojexwmqkoxurnlpw
+  # Pinned: the CLI's flags change between major versions.
+  SUPABASE_CLI: 3.6.0
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: supabase
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build the server
+        run: |
+          npm ci --no-audit --no-fund
+          npm run mcp:build
+
+      - name: Check the access token
+        id: token
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::warning title=Not deployed::Add the secret SUPABASE_ACCESS_TOKEN to the environment 'supabase' (README › Claude 連線), then run this workflow again."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update the database
+        # Each file is safe to run again. 0001 was run by hand when sync was
+        # set up and is left alone here.
+        if: steps.token.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          for f in supabase/migrations/*.sql; do
+            case "$(basename "$f")" in 0001_*) continue ;; esac
+            echo "Applying $f"
+            code=$(jq -Rs '{query: .}' < "$f" | curl -sS -o /tmp/sql.out -w '%{http_code}' -X POST \
+              "https://api.supabase.com/v1/projects/$PROJECT_REF/database/query" \
+              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data-binary @-)
+            if [ "$code" != 200 ] && [ "$code" != 201 ]; then
+              echo "::error title=SQL failed ($code)::$(head -c 500 /tmp/sql.out). The token needs Database: Read and write."
+              exit 1
+            fi
+          done
+
+      - uses: supabase/setup-cli@v1
+        if: steps.token.outputs.ready == 'true'
+        with:
+          version: ${{ env.SUPABASE_CLI }}
+
+      - name: Deploy the function
+        if: steps.token.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase --version
+          # --no-verify-jwt: Claude signs in with the personal link token,
+          # which the function checks itself; it never has a Supabase session.
+          supabase functions deploy elma-mcp --remote="$PROJECT_REF" --no-verify-jwt --use-api --yes
+
+      - name: Check it answers
+        if: steps.token.outputs.ready == 'true'
+        run: |
+          url="https://$PROJECT_REF.supabase.co/functions/v1/elma-mcp"
+          for i in 1 2 3 4 5 6; do
+            body=$(curl -sS "$url" || true)
+            case "$body" in *"エルマ MCP"*) break ;; esac
+            echo "not answering yet ($i): ${body:0:200}"
+            sleep 10
+          done
+          case "$body" in *"エルマ MCP"*) ;; *) echo "::error::The function does not answer at $url"; exit 1 ;; esac
+          # Without a link token every call is refused.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$url" -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
+          [ "$code" = 401 ] || { echo "::error::Expected 401 without a token, got $code"; exit 1; }
+          # The table the app makes links in (signed out it is refused, but it must exist).
+          curl -sS -o /tmp/t.out "https://$PROJECT_REF.supabase.co/rest/v1/mcp_tokens?select=id&limit=1" \
+            -H "apikey: $(grep '^VITE_SUPABASE_PUBLISHABLE_KEY=' .env | cut -d= -f2-)" || true
+          if grep -q 'PGRST205' /tmp/t.out; then echo "::error::The app cannot see the table mcp_tokens yet: $(head -c 300 /tmp/t.out)"; exit 1; fi
+          echo "### エルマ MCP is live" >> "$GITHUB_STEP_SUMMARY"
+          echo "Make a link in エルマ: 設定 › Claude 連線 (server $url)." >> "$GITHUB_STEP_SUMMARY"

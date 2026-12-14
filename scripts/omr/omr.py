@@ -4,13 +4,20 @@
 Runs inside the "OMR" GitHub Actions workflow.
 
   omr.py job       read the dispatch inputs, fetch the PDF from its signed
-                   link, recognise it, and upload the result (JSON) to the
-                   signed upload link. The links never appear in the log.
+                   link (or page photos: one link per line), recognise it,
+                   and upload the result (JSON) to the signed upload link.
+                   The links never appear in the log.
   omr.py selftest  recognise scripts/omr/selftest.pdf and print a summary.
 
 The result is always JSON, so the app can tell success from failure:
   {"v": 1, "ok": true,  "mxl": [<base64 .mxl>, ...], "sheets": n, ...}
   {"v": 1, "ok": false, "error": "...", "log": "..."}
+
+With the input `extra: mei` (jobs Claude starts through the エルマ MCP server)
+the result also carries the MEI the app would make from it, made by the
+app's own code (scripts/omr/to-mei.ts, path in $MEI_CONVERTER):
+  "pick": <index into mxl>, "mei": <gzip MEI, base64>, "pages": n
+or "meiError" when that step failed (the app then converts it itself).
 """
 import base64
 import glob
@@ -29,9 +36,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def mask(value):
-    # Workflow command: the runner replaces this value with *** in every log line.
-    if value:
-        print(f'::add-mask::{value}', flush=True)
+    # Workflow command: the runner replaces this value with *** in every log
+    # line. One line per command: a multi-line value only masks its first.
+    for line in (value or '').splitlines():
+        if line.strip():
+            print(f'::add-mask::{line.strip()}', flush=True)
 
 
 def read_inputs():
@@ -58,6 +67,71 @@ def fetch(url, path):
     req = urllib.request.Request(url, headers={'User-Agent': 'elma-omr'})
     with urllib.request.urlopen(req, timeout=120) as r, open(path, 'wb') as out:
         out.write(r.read())
+
+
+def fetch_score(src, pdf):
+    """The score as one PDF. Page photos (one link per line, or a single
+    image) become a PDF at 300 dpi, as the app does before it uploads."""
+    urls = [u.strip() for u in src.splitlines() if u.strip()]
+    if not urls:
+        raise ValueError('no score link')
+    parts = []
+    for i, url in enumerate(urls[:60]):
+        path = os.path.join(WORK, f'page-{i:02d}')
+        fetch(url, path)
+        parts.append(path)
+    with open(parts[0], 'rb') as f:
+        head = f.read(5)
+    if len(parts) == 1 and head == b'%PDF-':
+        os.replace(parts[0], pdf)
+        return
+    from PIL import Image  # python3-pil, installed by the workflow
+
+    pages = []
+    for path in parts:
+        im = Image.open(path)
+        im.load()
+        if im.mode != 'L':
+            im = im.convert('RGB')
+        pages.append(im)
+    pages[0].save(pdf, 'PDF', resolution=300.0, save_all=True, append_images=pages[1:])
+
+
+def page_count(pdf):
+    try:
+        p = subprocess.run(['pdfinfo', pdf], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        m = re.search(rb'^Pages:\s+(\d+)', p.stdout, re.M)
+        if m:
+            return int(m.group(1))
+    except Exception:  # noqa: BLE001
+        pass
+    with open(pdf, 'rb') as f:
+        counts = [int(n) for n in re.findall(rb'/Type\s*/Pages\b[^>]*?/Count\s+(\d+)', f.read())]
+    return max(counts) if counts else None
+
+
+def add_mei(result, files, pdf):
+    """For `extra: mei`: convert with the app's code (see to-mei.ts)."""
+    if not result.get('ok'):
+        return
+    pages = page_count(pdf) if pdf and os.path.exists(pdf) else None
+    if pages:
+        result['pages'] = pages
+    tool = os.environ.get('MEI_CONVERTER')
+    if not tool or not os.path.exists(tool):
+        result['meiError'] = 'converter not installed'
+        return
+    try:
+        p = subprocess.run(['node', tool, *files], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        if p.returncode != 0:
+            result['meiError'] = p.stderr.decode('utf-8', 'replace')[-500:] or f'exit {p.returncode}'
+            return
+        out = json.loads(p.stdout.decode('utf-8'))
+        result['pick'] = out['pick']
+        result['mei'] = out['mei']
+        print(f"MEI: movement {out['pick']}, {out['measures']} measures, {out['notes']} notes", flush=True)
+    except Exception as e:  # noqa: BLE001
+        result['meiError'] = f'{type(e).__name__}: {e}'[:500]
 
 
 def put_result(url, result):
@@ -190,19 +264,27 @@ def main():
             lang = 'eng'
         try:
             pdf = os.path.join(WORK, 'score.pdf')
-            fetch(inputs['src'], pdf)
+            fetch_score(inputs['src'], pdf)
             files, log, code, secs, textless = recognise_best(pdf, lang)
             started = time.time()
             fixed = post_fix(files)
             result = build_result(files, log, code, secs + round(time.time() - started), textless, fixed)
+            if (inputs.get('extra') or '') == 'mei':
+                add_mei(result, files, pdf)
         except Exception as e:  # noqa: BLE001
             result = {'v': 1, 'ok': False, 'error': f'{type(e).__name__}: {e}'[:500]}
         put_result(dst, result)
         print('ok' if result.get('ok') else f"failed: {result.get('error')}")
         return
-    files, log, code, secs, textless = recognise_best(os.path.join(HERE, 'selftest.pdf'), 'eng+jpn')
+    selftest = os.path.join(HERE, 'selftest.pdf')
+    files, log, code, secs, textless = recognise_best(selftest, 'eng+jpn')
     result = build_result(files, log, code, secs, textless, post_fix(files))
-    summary = {k: v for k, v in result.items() if k not in ('mxl', 'log')}
+    if os.environ.get('MEI_CONVERTER'):
+        add_mei(result, files, selftest)
+        if 'meiError' in result:
+            print('MEI conversion failed:', result['meiError'])
+            sys.exit(1)
+    summary = {k: v for k, v in result.items() if k not in ('mxl', 'log', 'mei')}
     for path in files:
         notes, measures, lyrics = note_count(path)
         summary.setdefault('files', []).append({'name': os.path.basename(path), 'notes': notes, 'measures': measures, 'lyrics': lyrics})

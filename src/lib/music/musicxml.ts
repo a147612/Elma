@@ -33,3 +33,23 @@ export function musicXmlText(buf: ArrayBuffer): string {
 export function tidyMusicXml(xml: string): string {
   return xml.replace(/<note\b[^>]*>[\s\S]*?<\/note>/g, (note) => (/<chord\s*\/>/.test(note) ? note.replace(/\s*<beam\b[^>]*>[^<]*<\/beam>/g, '') : note));
 }
+
+/** Several .mxl movements (Audiveris splits some books): keep the longest. */
+export function pickMovement(mxls: Uint8Array[]): Uint8Array {
+  let best = mxls[0];
+  let bestNotes = -1;
+  for (const m of mxls) {
+    try {
+      const files = unzipSync(m);
+      const xml = Object.entries(files).find(([n]) => /\.(xml|musicxml)$/i.test(n) && !n.startsWith('META-INF'));
+      const notes = xml ? (strFromU8(xml[1]).match(/<note[\s>]/g)?.length ?? 0) : 0;
+      if (notes > bestNotes) {
+        best = m;
+        bestNotes = notes;
+      }
+    } catch {
+      /* not a zip */
+    }
+  }
+  return best;
+}

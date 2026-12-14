@@ -6,10 +6,16 @@ import type { AnnotItem } from '../types';
 // relative to that measure's top-left staff line, in staff spaces. On screen
 // they are turned back into page units (page width 1000) for the drawing layer.
 
-/** A measure's place on a page, in page units. */
-export type MeasureBox = { id: string; x: number; y: number; w: number; h: number; sp: number };
+/** Where a note's head sits (page units, x at its centre) and on which staff of its measure (0 = top). */
+export type NotePos = { x: number; y: number; staff: number };
 
-type Anchored = AnnotItem & { m?: string };
+/**
+ * A measure's place on a page, in page units. `staves` and `notes` place
+ * marks that hang on a note (エルマ 建議 fingering) or on one staff.
+ */
+export type MeasureBox = { id: string; x: number; y: number; w: number; h: number; sp: number; staves?: { top: number; bottom: number }[]; notes?: Record<string, NotePos> };
+
+type Anchored = AnnotItem;
 
 const XY_KEYS = ['x', 'y'] as const;
 
@@ -34,14 +40,93 @@ function refPoint(it: AnnotItem): { x: number; y: number } {
   return { x: (it as { x: number }).x, y: (it as { y: number }).y };
 }
 
+/** Id of the extra pieces a range box shows on other lines: `${id}~${n}`. */
+export const PART_SEP = '~';
+
+function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<string, { x: number; y: number; size: number }> {
+  // Fingering on notes: right hand above the staff, left hand below; the
+  // fingers of a chord stack in pitch order.
+  type P = { it: Anchored; b: MeasureBox; pos: NotePos; below: boolean };
+  const placed: P[] = [];
+  for (const it of items) {
+    if (!it.n || it.t !== 'finger') continue;
+    const b = it.m ? byId.get(it.m) : undefined;
+    const pos = b?.notes?.[it.n];
+    if (!b || !pos) continue;
+    const staves = b.staves?.length ?? 1;
+    placed.push({ it, b, pos, below: staves > 1 && pos.staff === staves - 1 });
+  }
+  const groups = new Map<string, P[]>();
+  for (const p of placed) {
+    const key = `${p.b.id}|${p.pos.staff}|${Math.round(p.pos.x / (p.b.sp * 0.8))}`;
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  const out = new Map<string, { x: number; y: number; size: number }>();
+  for (const g of groups.values()) {
+    const below = g[0].below;
+    // Nearest the staff first: the lowest note above, the highest below.
+    g.sort((a, b) => (below ? a.pos.y - b.pos.y : b.pos.y - a.pos.y));
+    const { b } = g[0];
+    const st = b.staves?.[g[0].pos.staff] ?? { top: b.y, bottom: b.y + b.h };
+    const edge = below ? Math.max(st.bottom, ...g.map((p) => p.pos.y + b.sp * 0.6)) : Math.min(st.top, ...g.map((p) => p.pos.y - b.sp * 0.6));
+    g.forEach((p, k) => {
+      const size = (p.it as { size?: number }).size ?? 2.4;
+      const step = size * b.sp * 0.95;
+      const y = below ? edge + b.sp * 0.9 + step * (k + 0.5) : edge - b.sp * 0.9 - step * (k + 0.5);
+      out.set(p.it.id, { x: Math.round(p.pos.x * 10) / 10, y: Math.round(y * 10) / 10, size: Math.round(size * b.sp * 10) / 10 });
+    });
+  }
+  return out;
+}
+
+/** A box over measures, cut into one piece per line on this page. */
+function rangeParts(it: Anchored, boxes: MeasureBox[]): { x: number; y: number; w: number; h: number }[] {
+  const ids = new Set(it.ms);
+  const here = boxes.filter((b) => ids.has(b.id));
+  const lines: MeasureBox[][] = [];
+  for (const b of here) {
+    const line = lines.find((l) => Math.abs(l[0].y - b.y) < b.sp);
+    if (line) line.push(b);
+    else lines.push([b]);
+  }
+  const r = (n: number) => Math.round(n * 10) / 10;
+  return lines.map((l) => {
+    const sp = l[0].sp;
+    const x1 = Math.min(...l.map((b) => b.x)) - sp * 0.4;
+    const x2 = Math.max(...l.map((b) => b.x + b.w)) + sp * 0.4;
+    let top = Math.min(...l.map((b) => b.y)) - sp * 2.2;
+    let bottom = Math.max(...l.map((b) => b.y + b.h)) + sp * 2.2;
+    const staff = it.st ? l[0].staves?.[it.st - 1] : undefined;
+    if (staff) {
+      top = staff.top - sp * 1.6;
+      bottom = staff.bottom + sp * 1.6;
+    }
+    return { x: r(x1), y: r(top), w: r(x2 - x1), h: r(bottom - top) };
+  });
+}
+
 /** Stored (anchored) items → page items for one laid-out page. */
 export function toPage(items: AnnotItem[], boxes: MeasureBox[]): AnnotItem[] {
   const byId = new Map(boxes.map((b) => [b.id, b]));
+  const onNotes = noteAnchored(items as Anchored[], byId);
   const out: AnnotItem[] = [];
   for (const it of items as Anchored[]) {
+    const { m: _m, n: _n, ms: _ms, ...rest } = it;
+    if (it.ms?.length) {
+      const parts = rangeParts(it, boxes);
+      parts.forEach((p, k) => {
+        const first = k === 0 && !!it.m && byId.has(it.m);
+        out.push({ ...rest, ...p, id: first ? it.id : `${it.id}${PART_SEP}${k}`, ...(first ? {} : { label: undefined }) } as AnnotItem);
+      });
+      continue;
+    }
+    if (it.n && it.t === 'finger') {
+      const p = onNotes.get(it.id);
+      if (p) out.push({ ...rest, x: p.x, y: p.y, size: p.size } as AnnotItem);
+      continue;
+    }
     const b = it.m ? byId.get(it.m) : undefined;
     if (!b) continue;
-    const { m: _m, ...rest } = it;
     const r = (n: number) => Math.round(n * 10) / 10;
     out.push(mapItem(rest as AnnotItem, (x) => r(b.x + x * b.sp), (y) => r(b.y + y * b.sp), (s) => r(s * b.sp)));
   }
@@ -89,12 +174,18 @@ export function mergePage(all: AnnotItem[], boxes: MeasureBox[], nextPageItems: 
   const mine = (all as Anchored[]).filter((it) => it.m && here.has(it.m));
   const keep = (all as Anchored[]).filter((it) => !it.m || !here.has(it.m));
   // Items the person did not touch keep their stored form (and sync clock).
-  const shown = new Map(toPage(mine, boxes).map((it) => [it.id, JSON.stringify(it)]));
+  const shown = new Map(toPage(all, boxes).map((it) => [it.id, JSON.stringify(it)]));
   const original = new Map(mine.map((it) => [it.id, it]));
   const changed: AnnotItem[] = [];
   const out: AnnotItem[] = [...keep];
   for (const it of nextPageItems) {
-    if (shown.get(it.id) === JSON.stringify(it)) out.push(original.get(it.id)!);
+    const same = shown.get(it.id) === JSON.stringify(it);
+    if (it.id.includes(PART_SEP)) {
+      // Another line's piece of a range box: it belongs to its box, unless moved.
+      if (!same) changed.push({ ...it, id: it.id.split(PART_SEP).join('-') });
+      continue;
+    }
+    if (same && original.has(it.id)) out.push(original.get(it.id)!);
     else changed.push(it);
   }
   return [...out, ...fromPage(changed, boxes)];
@@ -105,6 +196,15 @@ function parseLine(d: string | null): { x1: number; y: number; x2: number } | nu
   const m = /M\s*([-\d.]+)[ ,]+([-\d.]+)\s*L\s*([-\d.]+)[ ,]+([-\d.]+)/.exec(d);
   if (!m) return null;
   return { x1: Number(m[1]), y: Number(m[2]), x2: Number(m[3]) };
+}
+
+function translateOf(use: Element | null): { x: number; y: number } | null {
+  if (!use) return null;
+  const t = /translate\(\s*([-\d.]+)[ ,]+([-\d.]+)\s*\)/.exec(use.getAttribute('transform') ?? '');
+  if (t) return { x: Number(t[1]), y: Number(t[2]) };
+  const x = use.getAttribute('x');
+  const y = use.getAttribute('y');
+  return x !== null && y !== null ? { x: Number(x), y: Number(y) } : null;
 }
 
 /** Where every measure sits on the page, in page units (page width 1000). */
@@ -128,7 +228,19 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
     const bottom = Math.max(...last.map((l) => l.y));
     const x1 = Math.min(...first.map((l) => Math.min(l.x1, l.x2)));
     const x2 = Math.max(...first.map((l) => Math.max(l.x1, l.x2)));
-    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k });
+    const staffBounds: { top: number; bottom: number }[] = [];
+    const notes: Record<string, NotePos> = {};
+    staves.forEach((st, si) => {
+      const ls = lines(st);
+      const t = ls.length ? Math.min(...ls.map((l) => l.y)) : top;
+      const b = ls.length ? Math.max(...ls.map((l) => l.y)) : bottom;
+      staffBounds.push({ top: t * k, bottom: b * k });
+      st.querySelectorAll('g.note').forEach((n) => {
+        const p = translateOf(n.querySelector('g.notehead use, use'));
+        if (n.id && p) notes[n.id] = { x: (p.x + sp * 0.59) * k, y: p.y * k, staff: si };
+      });
+    });
+    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, staves: staffBounds, notes });
   });
   return { boxes, aspect };
 }

@@ -91,6 +91,8 @@ export type OmrJob = {
   startedAt: number;
   runId?: number | null;
   error?: string | null;
+  /** Started by Claude through the エルマ MCP server, which attaches the result itself. */
+  by?: 'mcp' | null;
 };
 
 export type Hands = 'both' | 'right' | 'left';
@@ -134,7 +136,7 @@ export type ScoreMetro = {
 // screen. One record per page; inside it every item carries its own clock so
 // two devices that edited the same page offline can be merged item by item.
 
-export type AnnotLayer = 'fingering' | 'names' | 'highlight' | 'pen' | 'cover';
+export type AnnotLayer = 'fingering' | 'names' | 'highlight' | 'pen' | 'cover' | 'suggest';
 
 /** Semantic colours; the real colour depends on light / dark paper. */
 export type InkColor = 'warm' | 'blue' | 'yellow' | 'ink' | 'green';
@@ -147,6 +149,18 @@ type ItemBase = {
   del?: 1;
   /** On an engraved (playable) score: the measure the item is anchored to. */
   m?: string;
+  /** Anchored to a note (fingering placed by エルマ 建議): its xml:id. Wins over x / y. */
+  n?: string;
+  /** A box over these measures (in order); drawn per line, from the measures' places. */
+  ms?: string[];
+  /** Box over one staff only (1 = right hand, 2 = left hand). */
+  st?: 1 | 2;
+  /** エルマ 建議 waiting for review: shown in its own layer until accepted (then dropped). */
+  s?: 1;
+  /** Who made it: 'elma' for suggestions from Claude (kept after accepting). */
+  by?: 'elma';
+  /** One-sentence reason shown with a suggestion. */
+  why?: string;
 };
 
 export type FingerItem = ItemBase & { t: 'finger'; x: number; y: number; text: string; size: number };

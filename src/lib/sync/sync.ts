@@ -209,6 +209,14 @@ async function applyRemote(row: Row) {
   if (!remoteWins(local, row.updated_at)) return;
   const rec = fromRow(row);
   await table.put(rec);
+  if (row.kind === 'score' && local) {
+    // A playable version replaced elsewhere (an edit on another device, or
+    // by Claude): drop the old local copies it no longer uses.
+    const before = musicFileIds(local as unknown as Score);
+    const now = new Set(musicFileIds(rec as unknown as Score));
+    const stale = before.filter((id) => !now.has(id));
+    if (stale.length) await db.files.bulkDelete(stale);
+  }
   if (rec.deleted && row.kind === 'score') {
     await db.files.where('ownerId').equals(row.id).delete();
   }
@@ -277,6 +285,10 @@ async function fetchSmallFiles() {
 }
 
 // ---- files -------------------------------------------------------------------
+
+function musicFileIds(s: Score): string[] {
+  return s.music ? [s.music.file.id, s.music.original.id] : [];
+}
 
 const inflight = new Map<string, Promise<Blob>>();
 
