@@ -117,7 +117,7 @@ def note_count(mxl_path):
     with zipfile.ZipFile(mxl_path) as z:
         xml = [n for n in z.namelist() if n.endswith('.xml') and not n.startswith('META-INF')]
         text = z.read(xml[0]).decode('utf-8', 'replace') if xml else ''
-    return text.count('<note'), text.count('<measure')
+    return text.count('<note'), text.count('<measure'), text.count('<lyric')
 
 
 def version():
@@ -172,8 +172,8 @@ def main():
     result = build_result(files, log, code, secs, textless)
     summary = {k: v for k, v in result.items() if k not in ('mxl', 'log')}
     for path in files:
-        notes, measures = note_count(path)
-        summary.setdefault('files', []).append({'name': os.path.basename(path), 'notes': notes, 'measures': measures})
+        notes, measures, lyrics = note_count(path)
+        summary.setdefault('files', []).append({'name': os.path.basename(path), 'notes': notes, 'measures': measures, 'lyrics': lyrics})
     print('SELFTEST', json.dumps(summary, ensure_ascii=False))
     if not result.get('ok'):
         sys.exit(1)

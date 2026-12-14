@@ -1,0 +1,238 @@
+import { useSyncExternalStore } from 'react';
+import { Piano, type Voice } from './piano';
+import { measureAt, type Schedule } from './schedule';
+
+// One player for the whole app (like the metronome). Notes are handed to Web
+// Audio a little ahead of time, so playback stays steady while the page
+// scrolls or re-renders. Positions are "score seconds": time at 100 % speed.
+
+export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused';
+
+export type PlayerState = {
+  status: PlayerStatus;
+  scoreId: string | null;
+  /** Speed, 0.25–1.5. */
+  pct: number;
+  /** Score seconds where a paused player will continue. */
+  at: number;
+  loading: number;
+  error: string | null;
+};
+
+const LOOKAHEAD = 0.18;
+const INTERVAL = 30;
+
+let state: PlayerState = { status: 'idle', scoreId: null, pct: 1, at: 0, loading: 0, error: null };
+const subs = new Set<() => void>();
+function set(p: Partial<PlayerState>) {
+  state = { ...state, ...p };
+  subs.forEach((fn) => fn());
+}
+
+let ctx: AudioContext | null = null;
+let piano: Piano | null = null;
+let schedule: Schedule | null = null;
+let timer: ReturnType<typeof setInterval> | null = null;
+let voices: Voice[] = [];
+let next = 0; // index of the next note to schedule
+// Mapping: ctxTime = ctx0 + (scoreT - t0) / pct
+let ctx0 = 0;
+let t0 = 0;
+let endAt = Infinity;
+let wakeLock: { release(): Promise<void> } | null = null;
+let onEnd: (() => void) | null = null;
+
+function audio(): AudioContext {
+  if (!ctx) {
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    ctx = new AC({ latencyHint: 'interactive' });
+    piano = new Piano(ctx);
+    // iOS: play even with the ring / silent switch on silent.
+    const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (s) {
+      try {
+        s.type = 'playback';
+      } catch {
+        /* older iOS */
+      }
+    }
+  }
+  return ctx;
+}
+
+function firstNoteFrom(t: number): number {
+  const notes = schedule?.notes ?? [];
+  let lo = 0;
+  let hi = notes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (notes[mid].on < t - 1e-4) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function tick() {
+  if (!ctx || !piano || !schedule || state.status !== 'playing') return;
+  const now = ctx.currentTime;
+  const horizon = t0 + (now + LOOKAHEAD - ctx0) * state.pct;
+  const notes = schedule.notes;
+  while (next < notes.length && notes[next].on <= horizon) {
+    const n = notes[next++];
+    if (n.on < t0 - 1e-4 || n.on >= endAt) continue;
+    const at = ctx0 + (n.on - t0) / state.pct;
+    const off = ctx0 + (Math.min(n.off, endAt) - t0) / state.pct;
+    const v = piano.play(n.pitch, Math.max(at, now), n.vel, Math.max(off, at + 0.05));
+    if (v) voices.push(v);
+  }
+  // Forget voices that have finished.
+  if (voices.length > 64) voices = voices.filter((v) => v.end > now - 1);
+  if (position() >= Math.min(endAt, schedule.length + 0.3)) {
+    const done = onEnd;
+    stopVoices(0.4);
+    halt();
+    set({ status: 'idle', at: 0 });
+    done?.();
+  }
+}
+
+function stopVoices(release = 0.05) {
+  const t = ctx?.currentTime ?? 0;
+  for (const v of voices) v.stop(t, release);
+  voices = [];
+}
+
+function halt() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+/** Where playback is now, in score seconds. */
+export function position(): number {
+  if (state.status !== 'playing' || !ctx) return state.at;
+  return Math.max(t0, t0 + (ctx.currentTime - ctx0) * state.pct);
+}
+
+export const player = {
+  get state() {
+    return state;
+  },
+  get schedule() {
+    return schedule;
+  },
+
+  /** Replace what is played (new transposition, hands, edits) keeping the position. */
+  setSchedule(scoreId: string, s: Schedule) {
+    const wasPlaying = state.status === 'playing' && state.scoreId === scoreId;
+    const at = state.scoreId === scoreId ? position() : 0;
+    schedule = s;
+    if (wasPlaying) {
+      stopVoices();
+      begin(at);
+    } else if (state.scoreId !== scoreId) {
+      if (state.status === 'playing') {
+        stopVoices();
+        halt();
+      }
+      set({ scoreId, status: 'idle', at: 0 });
+    }
+  },
+
+  /** Must be called from a tap (browsers only start audio after one). */
+  async play(scoreId: string, from?: number, opts: { until?: number; onEnd?: () => void } = {}) {
+    const c = audio();
+    void c.resume();
+    if (!schedule || state.scoreId !== scoreId) throw new Error('樂譜還沒準備好');
+    onEnd = opts.onEnd ?? null;
+    endAt = opts.until ?? Infinity;
+    const at = from ?? (state.status === 'paused' || state.status === 'idle' ? state.at : position());
+    if (!piano!.ready) {
+      set({ status: 'loading', loading: 0, error: null });
+      try {
+        await piano!.load((d, t) => set({ loading: d / t }));
+      } catch (e) {
+        set({ status: 'idle', error: (e as Error).message });
+        throw e;
+      }
+      if (state.status !== 'loading') return; // stopped while loading
+    }
+    begin(at);
+  },
+
+  pause() {
+    if (state.status === 'loading') {
+      set({ status: 'idle' });
+      return;
+    }
+    if (state.status !== 'playing') return;
+    const at = position();
+    stopVoices();
+    halt();
+    set({ status: 'paused', at });
+  },
+
+  stop() {
+    stopVoices();
+    halt();
+    set({ status: 'idle', at: 0 });
+  },
+
+  seek(t: number) {
+    const at = Math.max(0, Math.min(t, schedule?.length ?? 0));
+    if (state.status === 'playing') {
+      stopVoices();
+      begin(at);
+    } else set({ at, status: state.status === 'idle' ? 'paused' : state.status });
+  },
+
+  setPct(pct: number) {
+    const p = Math.max(0.25, Math.min(1.5, pct));
+    if (state.status === 'playing') {
+      const at = position();
+      stopVoices();
+      set({ pct: p });
+      begin(at);
+    } else set({ pct: p });
+  },
+
+  /** Index into schedule.measures of what is playing now. */
+  measureIndex(): number {
+    return schedule ? measureAt(schedule, position()) : -1;
+  },
+};
+
+function begin(at: number) {
+  const c = audio();
+  t0 = at;
+  ctx0 = c.currentTime + 0.08;
+  next = firstNoteFrom(at);
+  set({ status: 'playing', at });
+  if (!timer) timer = setInterval(tick, INTERVAL);
+  tick();
+  const nav = navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } };
+  if (!wakeLock && nav.wakeLock)
+    nav.wakeLock
+      .request('screen')
+      .then((l) => (wakeLock = l))
+      .catch(() => {});
+}
+
+export function usePlayer(): PlayerState {
+  return useSyncExternalStore(
+    (fn) => {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+    () => state,
+    () => state,
+  );
+}
+
+// Pause when the app goes to the background (iOS would cut the sound anyway).
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && state.status === 'playing') player.pause();
+  });
+}

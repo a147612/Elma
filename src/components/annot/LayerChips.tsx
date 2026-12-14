@@ -99,12 +99,20 @@ export function LayerChips({
   pages,
   palette,
   editing,
+  before,
+  after,
+  always,
 }: {
   scoreId: string;
   hidden: AnnotLayer[];
   pages: Map<number, AnnotItem[]>;
   palette: Palette;
   editing: boolean;
+  /** Extra chips (e.g. 可播放, 歌詞) around the layer chips. */
+  before?: React.ReactNode;
+  after?: React.ReactNode;
+  /** Playable scores label notes themselves: always show the note-name chip. */
+  always?: boolean;
 }) {
   const settings = useSettings();
   const present = useMemo(() => {
@@ -118,10 +126,11 @@ export function LayerChips({
     void setHiddenLayers(scoreId, hidden.includes(l) ? hidden.filter((x) => x !== l) : [...hidden, l]);
   };
   const cycleNames = () => setSettings({ noteNames: NAME_ORDER[(NAME_ORDER.indexOf(settings.noteNames) + 1) % NAME_ORDER.length] });
-  if (!present.size && !editing) return null;
+  if (!present.size && !editing && !always) return before || after ? <div className="layer-chips">{before}{after}</div> : null;
   return (
     <div className="layer-chips" aria-label="標註圖層">
-      {layers.map((l) => {
+      {before}
+      {(present.size > 0 || editing) && layers.map((l) => {
         const on = !hidden.includes(l);
         return (
           <button key={l} className="layer-chip" aria-pressed={on} onClick={() => toggle(l)} title={on ? `隱藏${LAYER_LABEL[l]}` : `顯示${LAYER_LABEL[l]}`}>
@@ -133,6 +142,7 @@ export function LayerChips({
       <button className="layer-chip layer-chip--names" onClick={cycleNames} aria-label={`切換音名顯示方式，目前 ${NOTE_NAMES_LABEL[settings.noteNames]}`}>
         音名 {settings.noteNames === 'solfege' ? 'Do Re' : NOTE_NAMES_LABEL[settings.noteNames]}
       </button>
+      {after}
     </div>
   );
 }

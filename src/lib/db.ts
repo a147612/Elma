@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Category, PageAnnotations, Progress, RecordKind, Score, Session, StoredFile } from './types';
+import type { Category, Config, PageAnnotations, Progress, RecordKind, Score, Session, StoredFile } from './types';
 
 export type MetaRow = { key: string; value: unknown };
 
@@ -9,6 +9,7 @@ class ElmaDB extends Dexie {
   categories!: EntityTable<Category, 'id'>;
   sessions!: EntityTable<Session, 'id'>;
   annotations!: EntityTable<PageAnnotations, 'id'>;
+  configs!: EntityTable<Config, 'id'>;
   files!: EntityTable<StoredFile, 'id'>;
   meta!: EntityTable<MetaRow, 'key'>;
 
@@ -25,6 +26,9 @@ class ElmaDB extends Dexie {
     this.version(2).stores({
       annotations: 'id, scoreId, dirty',
     });
+    this.version(3).stores({
+      configs: 'id, dirty',
+    });
   }
 }
 
@@ -36,6 +40,7 @@ export const tableFor = {
   category: () => db.categories,
   session: () => db.sessions,
   annotation: () => db.annotations,
+  config: () => db.configs,
 } satisfies Record<RecordKind, () => unknown>;
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

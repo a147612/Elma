@@ -25,6 +25,8 @@ import { MetronomePill } from '../components/metronome/MetronomePill';
 import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages';
 import { toast } from '../components/Toast';
 import { VersionsSection } from '../components/VersionsSection';
+import { MusicViewer } from '../components/music/MusicViewer';
+import { OmrSheet, PlayableChip } from '../components/music/Omr';
 import { useCategories, useScore } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
 import { penRecentlyActive, setTools, useTools } from '../lib/annot/tools';
@@ -32,7 +34,7 @@ import { db } from '../lib/db';
 import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
-import { addSession, markOpened, savePage, updateScore } from '../lib/repo';
+import { addSession, markOpened, savePage, updateProgress, updateScore } from '../lib/repo';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
@@ -47,9 +49,10 @@ type Mode = 'single' | 'spread' | 'scroll';
 export function ScoreView() {
   const { id } = useParams();
   const score = useScore(id);
+  const progress = useLiveQuery(async () => (id ? ((await db.progress.get(id)) ?? null) : null), [id]);
   const navigate = useNavigate();
 
-  if (score === undefined) return <div className="viewer" />;
+  if (score === undefined || progress === undefined) return <div className="viewer" />;
   if (score === null)
     return (
       <div className="viewer">
@@ -61,6 +64,17 @@ export function ScoreView() {
           </button>
         </div>
       </div>
+    );
+  // A playable score opens as notation unless the person chose the original pages.
+  const hasPages = score.files.length > 0;
+  if (score.music && (progress?.view !== 'original' || !hasPages))
+    return (
+      <MusicViewer
+        key={score.id}
+        score={score}
+        progress={progress ?? undefined}
+        onOriginal={hasPages ? () => void updateProgress(score.id, { view: 'original' }) : undefined}
+      />
     );
   return <Viewer key={score.id} score={score} />;
 }
@@ -106,7 +120,7 @@ function useSource(score: Score) {
 }
 
 /** Practice time for the 日記: counts only while the page is visible. */
-function useSessionTracker(scoreId: string, page: number) {
+export function useSessionTracker(scoreId: string, page: number) {
   const startedAt = useRef(Date.now());
   const visibleSince = useRef<number | null>(document.visibilityState === 'visible' ? Date.now() : null);
   const total = useRef(0);
@@ -384,7 +398,17 @@ function Viewer({ score }: { score: Score }) {
     next: () => (mode === 'scroll' ? scrollToPage(cur + 1) : go(1)),
   };
 
-  const chips = <LayerChips scoreId={score.id} hidden={hidden} pages={annPages} palette={palette} editing={annotating} />;
+  const [omrOpen, setOmrOpen] = useState(false);
+  const chips = (
+    <LayerChips
+      scoreId={score.id}
+      hidden={hidden}
+      pages={annPages}
+      palette={palette}
+      editing={annotating}
+      before={!annotating && <PlayableChip score={score} onOpen={() => setOmrOpen(true)} />}
+    />
+  );
 
   return (
     <div className={`viewer${layout === 'wide' ? ' viewer--wide' : ''}${chrome ? '' : ' viewer--chromeless'}`}>
@@ -569,12 +593,13 @@ function Viewer({ score }: { score: Score }) {
       )}
 
       {editing && <EditScoreSheet score={score} onClose={() => setEditing(false)} />}
+      {omrOpen && <OmrSheet score={score} onClose={() => setOmrOpen(false)} />}
       {exporting && <ExportSheet score={score} current={shownPages} pages={annPages} hidden={hidden} onClose={() => setExporting(false)} />}
     </div>
   );
 }
 
-function InfoPanel({
+export function InfoPanel({
   score,
   tab,
   onTab,
@@ -635,18 +660,23 @@ function InfoPanel({
   );
 }
 
-function InfoBody({
+export function InfoBody({
   score,
   rows,
   onEdit,
   onExport,
   download,
+  musicMode,
+  extra,
 }: {
   score: Score;
   rows: [string, React.ReactNode][];
   onEdit: () => void;
-  onExport: () => void;
+  /** Picture mode: export with annotations. Playable mode: back to the original pages. */
+  onExport?: () => void;
   download: () => void;
+  musicMode?: boolean;
+  extra?: React.ReactNode;
 }) {
   return (
     <>
@@ -675,16 +705,19 @@ function InfoBody({
           {score.notes}
         </p>
       )}
+      {extra}
       <VersionsSection score={score} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 'auto' }}>
         <button className="btn btn--block" onClick={onEdit}>
           <IconEdit size={18} /> 編輯資訊
         </button>
-        <button className="btn btn--block" onClick={onExport}>
-          <IconShare size={18} /> 匯出 PDF／圖片
-        </button>
+        {onExport && (
+          <button className="btn btn--block" onClick={onExport}>
+            {musicMode ? <IconPage size={18} /> : <IconShare size={18} />} {musicMode ? '看原譜（PDF／圖片、匯出）' : '匯出 PDF／圖片'}
+          </button>
+        )}
         <button className="btn btn--block" onClick={download}>
-          <IconDownload size={18} /> 下載原始檔
+          <IconDownload size={18} /> {musicMode ? '下載 MusicXML' : '下載原始檔'}
         </button>
       </div>
     </>

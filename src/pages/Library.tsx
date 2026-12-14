@@ -155,6 +155,17 @@ function SortSelect({ sort }: { sort: SortBy }) {
   );
 }
 
+function pagesText(s: Score): string {
+  return s.music && !s.pageCount ? `${s.music.measures ?? ''} 小節` : `${s.pageCount} 頁`;
+}
+
+/** 可播放 / 辨識中 next to the title's details. */
+function PlayTag({ s }: { s: Score }) {
+  if (s.music) return <span className="version-tag version-tag--play">♪ 可播放</span>;
+  if (s.omr?.status === 'running') return <span className="version-tag version-tag--busy">辨識中</span>;
+  return null;
+}
+
 function SongRow({ s }: { s: Score }) {
   return (
     <Link to={`/score/${s.id}`} className="song-row">
@@ -166,7 +177,8 @@ function SongRow({ s }: { s: Score }) {
         </span>
         <span className="song-row__meta ellipsis">
           {s.versionOf && <span className="version-tag">簡單版</span>}
-          {scoreMeta(s) || `${s.pageCount} 頁`}
+          <PlayTag s={s} />
+          {scoreMeta(s) || pagesText(s)}
         </span>
       </span>
       <span className="song-row__side">
@@ -188,7 +200,8 @@ function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
       <span className="song-card__row">
         <span className="ellipsis">
           {s.versionOf && <span className="version-tag">簡單版</span>}
-          {scoreMeta(s, ['composer', 'key']) || `${s.pageCount} 頁`}
+          <PlayTag s={s} />
+          {scoreMeta(s, ['composer', 'key']) || pagesText(s)}
         </span>
         <Dots n={s.difficulty} />
       </span>

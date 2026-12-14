@@ -1,0 +1,260 @@
+// @vitest-environment jsdom
+// The whole path a playable score takes, with the real Verovio engine:
+// MusicXML → MEI → edits → engraving → playback schedule.
+import createVerovioModule from 'verovio/wasm';
+import { VerovioToolkit } from 'verovio/esm';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { addControl, deleteNote, hideOthers, isHidden, keepOnly, restToNote, setAccidental, setDuration, setLyric, simplifyAll, stepPitch, toggleHidden } from './edit';
+import { idOf, MeiDoc, restore } from './mei';
+import { buildSchedule, factsOf, type Schedule } from './schedule';
+import { makeHandlers } from './verovioCore';
+import { addNoteNames, nameFor, viewCopy } from './view';
+import { fromPage, mergePage, toPage, type MeasureBox } from './anchor';
+import type { AnnotItem } from '../types';
+import xml from './__fixtures__/test.musicxml?raw';
+
+
+
+let v: ReturnType<typeof makeHandlers>;
+let mei = '';
+
+beforeAll(async () => {
+  const tk = new VerovioToolkit(await createVerovioModule());
+  v = makeHandlers(() => tk);
+  mei = v.convert({ text: xml });
+}, 60_000);
+
+const PAGE = { pageWidth: 2100, pageHeight: 2970, scale: 40 };
+
+function scheduleOf(text: string, hands: 'both' | 'right' | 'left' = 'both'): Schedule {
+  const doc = new MeiDoc(text);
+  v.load({ mei: text, options: PAGE, transpose: '', withPitches: false, returnMei: false });
+  return buildSchedule(v.timing(), factsOf(doc), hands);
+}
+
+function pitchesOf(text: string): Record<string, number> {
+  return v.load({ mei: text, options: PAGE, transpose: '', withPitches: true, returnMei: false }).pitches ?? {};
+}
+
+describe('MusicXML import', () => {
+  it('keeps title, composer, tempo, meter and every measure', () => {
+    const doc = new MeiDoc(mei);
+    expect(doc.title()).toBe('夜明けの手紙');
+    expect(doc.composer()).toBe('テスト');
+    expect(doc.measures()).toHaveLength(8);
+    expect(doc.staffCount()).toBe(2);
+    expect(doc.firstTempo()).toBe(76);
+    expect(doc.firstMeter()).toMatchObject({ count: 4, unit: 4 });
+    expect(doc.all('verse').length).toBeGreaterThan(0);
+  });
+});
+
+describe('playback schedule', () => {
+  it('plays repeats and 1st / 2nd endings in order', () => {
+    const s = scheduleOf(mei);
+    const doc = new MeiDoc(mei);
+    const index = (base: string) => doc.measures().findIndex((m) => idOf(m) === base) + 1;
+    expect(s.measures.map((m) => index(m.base))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 7, 8]);
+  });
+
+  it('starts with E4 at ♩=76 and every note has a sound', () => {
+    const s = scheduleOf(mei);
+    const first = s.notes.filter((n) => n.on === 0).map((n) => n.pitch);
+    expect(first).toContain(64);
+    for (const n of s.notes) {
+      expect(n.off).toBeGreaterThan(n.on);
+      expect(n.vel).toBeGreaterThan(0);
+      expect(n.vel).toBeLessThanOrEqual(1);
+    }
+    // One 4/4 bar at ♩=76 lasts 4 × 60/76 s.
+    expect(s.measures[1].t - s.measures[0].t).toBeCloseTo((4 * 60) / 76, 1);
+  });
+
+  it('slows down at rit. and comes back at a tempo', () => {
+    const s = scheduleOf(mei);
+    const bar = (i: number) => s.measures[i + 1].t - s.measures[i].t;
+    const normal = bar(0);
+    expect(bar(6)).toBeGreaterThan(normal * 1.05); // m5 (rit.)
+    // m7 (a tempo): back to one beat = 60/76 s…
+    const m7 = s.notes.filter((n) => n.staff === 1 && n.on >= s.measures[8].t - 0.001).slice(0, 2);
+    expect(m7[1].on - m7[0].on).toBeCloseTo(60 / 76, 2);
+    // …and its half note with a fermata is held about twice as long.
+    expect(bar(8)).toBeGreaterThan(normal * 1.3);
+  });
+
+  it('plays pp softer than mf', () => {
+    const s = scheduleOf(mei);
+    const at = (i: number) => s.notes.filter((n) => n.on >= s.measures[i].t && n.on < (s.measures[i + 1]?.t ?? Infinity));
+    const mf = Math.max(...at(2).map((n) => n.vel)); // m3 (mf)
+    const pp = Math.max(...at(9).map((n) => n.vel)); // m8 (pp)
+    expect(pp).toBeLessThan(mf);
+  });
+
+  it('keeps notes under the pedal sounding', () => {
+    const s = scheduleOf(mei);
+    const m7 = s.measures[8].t;
+    const bass = s.notes.find((n) => n.on >= m7 - 0.01 && n.on < m7 + 0.01 && n.staff === 2)!;
+    expect(bass.off).toBeGreaterThanOrEqual(bass.up);
+  });
+
+  it('can play one hand only', () => {
+    const right = scheduleOf(mei, 'right');
+    const left = scheduleOf(mei, 'left');
+    expect(right.notes.every((n) => n.staff === 1)).toBe(true);
+    expect(left.notes.every((n) => n.staff === 2)).toBe(true);
+    expect(right.notes.length + left.notes.length).toBe(scheduleOf(mei).notes.length);
+  });
+});
+
+describe('note editing', () => {
+  const firstNote = (doc: MeiDoc) => doc.all('note')[0];
+
+  it('moves a note up a step and follows the key signature', () => {
+    const doc = new MeiDoc(mei);
+    const id = idOf(firstNote(doc))!; // E4
+    stepPitch(doc, id, 1);
+    expect(pitchesOf(doc.toString())[id]).toBe(65); // F4 in C major
+
+    const g = new MeiDoc(mei);
+    g.all('keySig').forEach((k) => k.setAttribute('sig', '1s'));
+    stepPitch(g, id, 1);
+    expect(pitchesOf(g.toString())[id]).toBe(66); // F♯4 in G major
+  });
+
+  it('adds and removes accidentals', () => {
+    const doc = new MeiDoc(mei);
+    const id = idOf(firstNote(doc))!;
+    setAccidental(doc, id, 'f');
+    expect(pitchesOf(doc.toString())[id]).toBe(63);
+    setAccidental(doc, id, null);
+    expect(pitchesOf(doc.toString())[id]).toBe(64);
+  });
+
+  it('undoes an edit exactly', () => {
+    const doc = new MeiDoc(mei);
+    const before = doc.toString();
+    const r = setDuration(doc, idOf(firstNote(doc))!, '8', 0);
+    expect(doc.toString()).not.toBe(before);
+    restore(doc, r.before);
+    expect(doc.toString()).toBe(before);
+    restore(doc, r.after);
+    expect(doc.toString()).not.toBe(before);
+  });
+
+  it('hides chord notes, keeps the melody, and can show them again', () => {
+    const doc = new MeiDoc(mei);
+    const chord = doc.all('chord')[0];
+    const notes = doc.chordNotes(chord);
+    const top = notes.reduce((a, b) => (doc.midi(a) >= doc.midi(b) ? a : b));
+    hideOthers(doc, idOf(top)!);
+    expect(doc.chordNotes(chord).filter((n) => !isHidden(n))).toEqual([top]);
+    toggleHidden(doc, idOf(notes.find((n) => n !== top)!)!);
+    expect(doc.chordNotes(chord).filter((n) => !isHidden(n))).toHaveLength(2);
+  });
+
+  it('keeps only the lowest note of a left-hand chord', () => {
+    const doc = new MeiDoc(mei);
+    const chord = doc.all('chord').find((c) => doc.staffOf(c) === 2)!;
+    keepOnly(doc, idOf(doc.chordNotes(chord)[0])!, 'lowest');
+    const shown = doc.chordNotes(chord).filter((n) => !isHidden(n));
+    expect(shown).toHaveLength(1);
+    expect(doc.midi(shown[0])).toBe(48); // C3
+  });
+
+  it('simplifies the whole score: melody on top, bass below', () => {
+    const doc = new MeiDoc(mei);
+    const hidden = simplifyAll(doc);
+    expect(hidden).toBe(3); // C5 under E5 in the right hand, E3 and G3 above C3 in the left
+    // Hidden notes do not sound.
+    const view = viewCopy(doc, { showHidden: false, lyrics: true });
+    expect(scheduleOf(view).notes.length).toBe(scheduleOf(mei).notes.length - 3);
+  });
+
+  it('deletes a note (it becomes a rest) and a rest can become a note again', () => {
+    const doc = new MeiDoc(mei);
+    const id = idOf(firstNote(doc))!;
+    const r = deleteNote(doc, id);
+    const rest = doc.el(r.select ?? '') ?? doc.all('rest')[0];
+    expect(rest?.localName).toBe('rest');
+    restToNote(doc, idOf(rest!)!);
+    expect(doc.all('rest')).toHaveLength(0);
+  });
+
+  it('adds a dynamic that playback follows', () => {
+    const doc = new MeiDoc(mei);
+    const m1 = doc.measures()[0];
+    const first = doc.all('note').find((n) => doc.measureOf(n) === m1)!;
+    const quiet = scheduleOf(mei).notes[0].vel;
+    addControl(doc, idOf(first)!, { kind: 'dynam', text: 'ff' });
+    const loud = scheduleOf(doc.toString()).notes.find((n) => n.on === 0)!.vel;
+    expect(loud).toBeGreaterThan(quiet);
+  });
+
+  it('edits lyrics', () => {
+    const doc = new MeiDoc(mei);
+    const id = idOf(firstNote(doc))!;
+    setLyric(doc, id, 1, 'ゆ');
+    expect(doc.toString()).toContain('ゆ');
+  });
+});
+
+describe('note names and view copies', () => {
+  it('names notes in each style', () => {
+    expect(nameFor('c', 4, 60, 'ja')).toBe('ド');
+    expect(nameFor('f', 4, 66, 'ja')).toBe('ファ♯');
+    expect(nameFor('e', 4, 64, 'solfege')).toBe('Mi');
+    expect(nameFor('b', 3, 58, 'letter')).toBe('B♭');
+  });
+
+  it('adds names under the notes, following transposition', () => {
+    const t = v.load({ mei, options: PAGE, transpose: '+2', withPitches: true, returnMei: true });
+    const named = addNoteNames(t.mei!, t.pitches!, 'ja');
+    const first = new MeiDoc(named).all('note')[0];
+    const names = [...first.getElementsByTagName('verse')].filter((x) => x.getAttribute('type')?.includes('elma-name'));
+    expect(names[0]?.textContent).toContain('ファ♯'); // E4 + 2 = F♯4
+    const svg = (() => {
+      v.load({ mei: named, options: PAGE, transpose: '', withPitches: false, returnMei: false });
+      return v.page({ n: 1 });
+    })();
+    expect(svg).toContain('elma-name');
+  });
+
+  it('drops lyrics when they are switched off', () => {
+    const doc = new MeiDoc(mei);
+    expect(viewCopy(doc, { showHidden: false, lyrics: false })).not.toContain('<verse');
+  });
+
+  it('cuts lines of a fixed number of measures', () => {
+    const doc = new MeiDoc(mei);
+    const text = viewCopy(doc, { showHidden: false, lyrics: true, measuresPerLine: 4 });
+    v.load({ mei: text, options: { ...PAGE, breaks: 'encoded', adjustPageHeight: true }, transpose: '', withPitches: false, returnMei: false });
+    expect(v.timing().map.length).toBeGreaterThan(0);
+    expect((text.match(/<pb\b/g) ?? []).length).toBe(1);
+  });
+});
+
+describe('annotations on measures', () => {
+  const boxes: MeasureBox[] = [
+    { id: 'm1', x: 50, y: 100, w: 400, h: 120, sp: 10 },
+    { id: 'm2', x: 450, y: 100, w: 400, h: 120, sp: 10 },
+  ];
+  const moved: MeasureBox[] = [
+    { id: 'm1', x: 50, y: 300, w: 200, h: 120, sp: 10 },
+    { id: 'm2', x: 50, y: 500, w: 300, h: 120, sp: 10 },
+  ];
+  const item = { id: 'a', t: 'text', x: 470, y: 90, text: '1', color: 'ink', size: 20, u: 1 } as unknown as AnnotItem;
+
+  it('stick to their measure when the layout changes', () => {
+    const anchored = fromPage([item], boxes);
+    expect(anchored[0].m).toBe('m2');
+    const onPage = toPage(anchored, moved);
+    expect((onPage[0] as unknown as { x: number }).x).toBeCloseTo(70, 0);
+    expect((onPage[0] as unknown as { y: number }).y).toBeCloseTo(490, 0);
+  });
+
+  it('keep items of other pages when one page is saved', () => {
+    const other = { ...fromPage([item], boxes)[0], id: 'b', m: 'm9' };
+    const merged = mergePage([other], boxes, [item]);
+    expect(merged.map((x) => x.id).sort()).toEqual(['a', 'b']);
+  });
+});

@@ -12,6 +12,8 @@ export type Settings = {
   nightPaper: boolean;
   /** Two-page spread on wide landscape screens. */
   spread: SpreadPref;
+  /** Start 樂譜辨識 right after importing a PDF or photos. */
+  omrAuto: boolean;
 };
 
 export const NOTE_NAMES_LABEL: Record<NoteNames, string> = {
@@ -22,7 +24,7 @@ export const NOTE_NAMES_LABEL: Record<NoteNames, string> = {
 };
 
 const KEY = 'elma.settings';
-const DEFAULTS: Settings = { theme: 'light', noteNames: 'ja', nightPaper: true, spread: 'auto' };
+const DEFAULTS: Settings = { theme: 'light', noteNames: 'ja', nightPaper: true, spread: 'auto', omrAuto: true };
 
 function load(): Settings {
   try {

@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { VerovioOptions } from 'verovio';
+import { MeiDoc } from '../../lib/music/mei';
+import { player } from '../../lib/music/player';
+import { buildSchedule, factsOf, type Facts, type Schedule } from '../../lib/music/schedule';
+import { verovio } from '../../lib/music/verovio';
+import { addNoteNames, viewCopy } from '../../lib/music/view';
+import type { NoteNames } from '../../lib/settings';
+import type { Hands } from '../../lib/types';
+
+// Lays out a playable score with Verovio for the current screen and view
+// settings, renders pages on demand, and keeps the player's schedule in step.
+
+export type MusicLayout =
+  | { kind: 'pages'; w: number; h: number }
+  | { kind: 'lines'; w: number; perLine: number };
+
+export type EngraveParams = {
+  scoreId: string;
+  doc: MeiDoc | null;
+  /** Bumped on every edit of `doc`. */
+  rev: number;
+  transpose: number;
+  names: NoteNames;
+  lyrics: boolean;
+  showHidden: boolean;
+  hands: Hands;
+  layout: MusicLayout | null;
+  /** Staff space on screen, CSS px. */
+  staffPx: number;
+};
+
+export type Engraving = {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  error: string | null;
+  pages: number;
+  svg: (n: number) => string | undefined;
+  /** The page shown is laid out with the current settings. */
+  fresh: (n: number) => boolean;
+  ensure: (ns: number[]) => void;
+  pageOfMeasure: (id: string) => Promise<number>;
+  facts: Facts | null;
+  schedule: Schedule | null;
+  /** Changes whenever pages must be redrawn. */
+  layoutKey: string;
+};
+
+/** Verovio draws a staff space of 18 px at 100 %. */
+const SP_AT_100 = 18;
+
+export function layoutOptions(layout: MusicLayout, staffPx: number): VerovioOptions {
+  const scale = Math.max(15, Math.min(200, Math.round((staffPx / SP_AT_100) * 100)));
+  const k = 100 / scale;
+  if (layout.kind === 'lines') {
+    return {
+      scale,
+      pageWidth: Math.max(300, Math.floor(layout.w * k)),
+      pageHeight: 6000,
+      adjustPageHeight: true,
+      breaks: 'encoded',
+      pageMarginTop: 30,
+      pageMarginBottom: 20,
+      pageMarginLeft: 30,
+      pageMarginRight: 30,
+    };
+  }
+  // A very tall page (phone editing) is one long scroll: cap it at Verovio's
+  // limit and let the page end where the music ends.
+  const tall = layout.h * k > 20000;
+  return {
+    scale,
+    pageWidth: Math.max(300, Math.floor(layout.w * k)),
+    pageHeight: Math.min(60000, Math.max(300, Math.floor(layout.h * k))),
+    adjustPageHeight: tall,
+    // Encoded system breaks come from a printed page; a phone needs its own.
+    breaks: 'auto',
+    pageMarginTop: 40,
+    pageMarginBottom: 30,
+    pageMarginLeft: 40,
+    pageMarginRight: 40,
+    justifyVertically: false,
+  };
+}
+
+function transposeOption(semitones: number): string {
+  if (!semitones) return '';
+  return semitones > 0 ? `+${semitones}` : String(semitones);
+}
+
+function measureIdsIn(svg: string): string[] {
+  const out: string[] = [];
+  const re = /<g\s+id="([^"]+)"\s+class="measure\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(svg))) out.push(m[1]);
+  return out;
+}
+
+export function useEngraving(p: EngraveParams): Engraving {
+  const [state, setState] = useState<{ status: Engraving['status']; error: string | null; pages: number; layoutKey: string; facts: Facts | null; schedule: Schedule | null }>({
+    status: 'idle',
+    error: null,
+    pages: 0,
+    layoutKey: '',
+    facts: null,
+    schedule: null,
+  });
+  const [svgs, setSvgs] = useState<Map<number, { key: string; svg: string }>>(new Map());
+  const gen = useRef(0);
+  const loadedDocKey = useRef('');
+  const inflight = useRef(new Set<number>());
+  const measurePage = useRef(new Map<string, number>());
+  const timingRef = useRef<{ key: string; facts: Facts; timing: Awaited<ReturnType<typeof verovio.timing>> } | null>(null);
+
+  const layoutOpts = p.layout ? layoutOptions(p.layout, p.staffPx) : null;
+  const measuresPerLine = p.layout?.kind === 'lines' ? p.layout.perLine : null;
+  const docKey = p.doc ? `${p.rev}|${p.transpose}|${p.names}|${p.lyrics}|${p.showHidden}|${measuresPerLine ?? ''}` : '';
+  const layoutKey = layoutOpts ? `${docKey}|${JSON.stringify(layoutOpts)}` : '';
+
+  useEffect(() => {
+    if (!p.doc || !layoutOpts) return;
+    const my = ++gen.current;
+    const stale = () => gen.current !== my;
+    const run = async () => {
+      setState((s) => ({ ...s, status: s.pages ? s.status : 'loading', error: null }));
+      try {
+        let pages: number;
+        if (loadedDocKey.current === docKey) {
+          pages = (await verovio.relayout(layoutOpts)).pages;
+        } else {
+          const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics, measuresPerLine });
+          const tr = transposeOption(p.transpose);
+          let text = view;
+          if (p.names !== 'off') {
+            const r1 = await verovio.load(view, layoutOpts, tr, { withPitches: true, returnMei: true });
+            if (stale()) return;
+            text = addNoteNames(r1.mei!, r1.pitches ?? {}, p.names);
+            pages = (await verovio.load(text, layoutOpts, '')).pages;
+          } else {
+            pages = (await verovio.load(view, layoutOpts, tr)).pages;
+          }
+          if (stale()) return;
+          loadedDocKey.current = docKey;
+          const timing = await verovio.timing();
+          if (stale()) return;
+          timingRef.current = { key: docKey, facts: factsOf(new MeiDoc(view)), timing };
+        }
+        if (stale()) return;
+        measurePage.current = new Map();
+        inflight.current = new Set();
+        // Old pages stay on screen until their new versions are drawn.
+        setSvgs((m) => {
+          const next = new Map<number, { key: string; svg: string }>();
+          for (const [n, v] of m) if (n <= pages) next.set(n, v);
+          return next;
+        });
+        const t = timingRef.current!;
+        const schedule = buildSchedule(t.timing, t.facts, p.hands);
+        player.setSchedule(p.scoreId, schedule);
+        setState({ status: 'ready', error: null, pages, layoutKey, facts: t.facts, schedule });
+      } catch (e) {
+        if (stale()) return;
+        loadedDocKey.current = '';
+        setState((s) => ({ ...s, status: 'error', error: (e as Error).message }));
+      }
+    };
+    void run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutKey]);
+
+  // Hands only change what is played.
+  useEffect(() => {
+    const t = timingRef.current;
+    if (!t || state.status !== 'ready') return;
+    const schedule = buildSchedule(t.timing, t.facts, p.hands);
+    player.setSchedule(p.scoreId, schedule);
+    setState((s) => ({ ...s, schedule }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.hands]);
+
+  const ensure = useCallback(
+    (ns: number[]) => {
+      const my = gen.current;
+      for (const n of ns) {
+        if (n < 1 || n > state.pages || svgs.get(n)?.key === state.layoutKey || inflight.current.has(n)) continue;
+        inflight.current.add(n);
+        const key = state.layoutKey;
+        void verovio.page(n).then(
+          (svg) => {
+            if (gen.current !== my) return;
+            inflight.current.delete(n);
+            for (const id of measureIdsIn(svg)) measurePage.current.set(id, n);
+            setSvgs((m) => new Map(m).set(n, { key, svg }));
+          },
+          () => inflight.current.delete(n),
+        );
+      }
+    },
+    [state.pages, state.layoutKey, svgs],
+  );
+
+  const pageOfMeasure = useCallback(async (id: string) => {
+    const known = measurePage.current.get(id);
+    if (known) return known;
+    const n = await verovio.pageOf(id);
+    if (n > 0) measurePage.current.set(id, n);
+    return n;
+  }, []);
+
+  return {
+    status: state.status,
+    error: state.error,
+    pages: state.pages,
+    svg: (n) => svgs.get(n)?.svg,
+    fresh: (n) => svgs.get(n)?.key === state.layoutKey,
+    ensure,
+    pageOfMeasure,
+    facts: state.facts,
+    schedule: state.schedule,
+    layoutKey: state.layoutKey,
+  };
+}

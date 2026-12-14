@@ -3,7 +3,7 @@ import type { Session as AuthSession, User } from '@supabase/supabase-js';
 import { db, getMeta, setMeta, tableFor } from '../db';
 import { mergeItems, sameItems } from '../annot/model';
 import { onLocalChange, stamp } from '../repo';
-import type { FileRef, PageAnnotations, RecordKind, StoredFile, SyncFields } from '../types';
+import type { FileRef, PageAnnotations, RecordKind, Score, StoredFile, SyncFields } from '../types';
 import { BUCKET, cloudConfigured, supabase } from './supabase';
 
 // Local-first sync with Supabase.
@@ -30,7 +30,7 @@ export type SyncStatus = {
   error: string | null;
 };
 
-const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session', 'annotation'];
+const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session', 'annotation', 'config'];
 
 let status: SyncStatus = {
   state: cloudConfigured ? 'signedOut' : 'off',
@@ -56,6 +56,11 @@ export function useSyncStatus(): SyncStatus {
 }
 
 let user: User | null = null;
+
+/** The signed-in cloud account, if any. */
+export function cloudUserId(): string | null {
+  return user?.id ?? null;
+}
 
 // ---- pure helpers (unit tested) ----------------------------------------------
 
@@ -310,11 +315,16 @@ export async function getBlob(ref: FileRef, ownerId: string): Promise<Blob> {
   return downloadFile(ref, ownerId);
 }
 
+/** Every file a score needs to open offline: pages or PDF, and its playable version. */
+export function scoreFiles(s: Score): FileRef[] {
+  return [...s.files, ...(s.music ? [s.music.file, s.music.original] : [])];
+}
+
 export async function missingFiles(): Promise<{ ref: FileRef; ownerId: string }[]> {
   const scores = await db.scores.filter((s) => !s.deleted).toArray();
   const out: { ref: FileRef; ownerId: string }[] = [];
   for (const s of scores) {
-    for (const f of s.files) if (!(await db.files.get(f.id))) out.push({ ref: f, ownerId: s.id });
+    for (const f of scoreFiles(s)) if (!(await db.files.get(f.id))) out.push({ ref: f, ownerId: s.id });
   }
   return out;
 }

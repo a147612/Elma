@@ -18,7 +18,7 @@ export type ImportDraft = {
   scan: boolean;
 };
 
-export const ACCEPT = 'application/pdf,image/*,.pdf';
+export const ACCEPT = 'application/pdf,image/*,.pdf,.musicxml,.mxl,.xml,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml';
 
 export function isPdf(f: File | Blob & { name?: string }) {
   return f.type === 'application/pdf' || ('name' in f && /\.pdf$/i.test(f.name ?? ''));
