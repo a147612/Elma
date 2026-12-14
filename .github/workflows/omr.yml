@@ -58,9 +58,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/audiveris
-          key: audiveris-${{ env.AUDIVERIS_TAG }}-ubuntu24.04-v1
+          key: audiveris-${{ env.AUDIVERIS_TAG }}-ubuntu24.04-v2
 
       - name: Download Audiveris and OCR languages
+        # OCR data comes from tesseract-ocr/tessdata, not tessdata_fast:
+        # Audiveris runs Tesseract in legacy mode, which the fast models lack.
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,7 +72,7 @@ jobs:
           gh release view "$AUDIVERIS_TAG" -R Audiveris/audiveris --json tagName,assets --jq '.tagName, (.assets[].name)'
           gh release download "$AUDIVERIS_TAG" -R Audiveris/audiveris -p '*ubuntu24.04*x86_64.deb' -D ~/audiveris
           for l in eng jpn; do
-            curl -fsSL -o ~/audiveris/tessdata/$l.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/$l.traineddata
+            curl -fsSL -o ~/audiveris/tessdata/$l.traineddata https://github.com/tesseract-ocr/tessdata/raw/main/$l.traineddata
           done
           ls -la ~/audiveris ~/audiveris/tessdata
 
