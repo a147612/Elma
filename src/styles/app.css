@@ -91,6 +91,17 @@ body {
   overscroll-behavior-y: none;
 }
 
+/* iOS 26+ Home Screen app (viewport-fit=cover + black-translucent): while the
+   page is shorter than the screen, WebKit hands it a viewport one status bar
+   short and leaves a blank strip under the tab bar (WebKit bug 301108). A page
+   at least screen-tall gets the full viewport. The 100lvh cap stops a stray
+   scroll where the status bar is opaque (WebKit bug 316008). */
+@media (display-mode: standalone) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+  }
+}
+
 #root {
   min-height: 100dvh;
 }
