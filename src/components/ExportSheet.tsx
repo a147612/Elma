@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { LAYER_LABEL, LAYERS, layerOf } from '../lib/annot/model';
-import { canShareFiles, downloadFiles, exportScore, prefersShare, shareFiles, type ExportFormat } from '../lib/export';
+import { canShareFiles, downloadFiles, exportMusic, exportScore, prefersShare, shareFiles, type ExportFormat } from '../lib/export';
+import { NOTE_NAMES_LABEL } from '../lib/settings';
 import { useSettings } from '../lib/settings';
 import type { AnnotItem, AnnotLayer, Score } from '../lib/types';
 import { Switch } from './Bits';
@@ -13,11 +14,22 @@ type Props = {
   current: number[];
   pages: Map<number, AnnotItem[]>;
   hidden: AnnotLayer[];
+  /** Playable score: laid out again on A4 instead of copying pages. */
+  music?: MusicSource;
   onClose: () => void;
 };
 
+export type MusicSource = {
+  /** The score as it is now (edits included). */
+  mei: () => string;
+  transpose: number;
+  keyName: string;
+  lyrics: boolean;
+  hasLyrics: boolean;
+};
+
 /** 匯出: PDF or PNG, all pages or the current one, with or without annotations. */
-export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
+export function ExportSheet({ score, current, pages, hidden, music, onClose }: Props) {
   const settings = useSettings();
   const present = useMemo(() => {
     const s = new Set<AnnotLayer>();
@@ -30,20 +42,28 @@ export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
   const [range, setRange] = useState<'all' | 'current'>('all');
   const [withNotes, setWithNotes] = useState(present.length > 0);
   const [layers, setLayers] = useState<AnnotLayer[]>(shownByDefault.length ? shownByDefault : present);
+  const [names, setNames] = useState(settings.noteNames !== 'off');
+  const [lyrics, setLyrics] = useState(music?.lyrics ?? true);
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
   const [ready, setReady] = useState<File[] | null>(null);
 
   const total = score.pageCount;
+  const nameStyle = settings.noteNames === 'off' ? 'ja' : settings.noteNames;
   const pageList = range === 'all' ? Array.from({ length: total }, (_, i) => i + 1) : current;
 
   const run = async () => {
-    setBusy({ done: 0, total: pageList.length });
+    setBusy({ done: 0, total: music ? 0 : pageList.length });
     try {
-      const files = await exportScore(
-        score,
-        { format, pages: pageList, layers: withNotes ? layers : [], noteNames: settings.noteNames },
-        (done, t) => setBusy({ done, total: t }),
-      );
+      const progress = (done: number, t: number) => setBusy({ done, total: t });
+      const chosen = withNotes ? layers : [];
+      const files = music
+        ? await exportMusic(
+            score,
+            music.mei(),
+            { format, layers: chosen, names: names ? nameStyle : 'off', lyrics: music.hasLyrics && lyrics, transpose: music.transpose, keyName: music.keyName },
+            progress,
+          )
+        : await exportScore(score, { format, pages: pageList, layers: chosen, noteNames: settings.noteNames }, progress);
       if (prefersShare() && canShareFiles(files)) {
         // Sharing needs a fresh tap, so hand over with a button.
         setReady(files);
@@ -92,7 +112,7 @@ export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
       footer={
         <>
           <span className="sub" style={{ flex: 1, fontSize: 13 }}>
-            {busy ? `處理中… ${busy.done} / ${busy.total} 頁` : `${pageList.length} 頁`}
+            {busy ? (busy.total ? `處理中… ${busy.done} / ${busy.total} 頁` : '排版中…') : music ? 'A4 直式' : `${pageList.length} 頁`}
           </span>
           <button className="btn" onClick={onClose}>
             取消
@@ -115,17 +135,38 @@ export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
         </div>
       </div>
 
-      <div>
-        <p className="form-section-label">範圍</p>
-        <div className="seg" role="radiogroup" aria-label="範圍">
-          <button role="radio" aria-checked={range === 'all'} onClick={() => setRange('all')}>
-            全部 {total} 頁
-          </button>
-          <button role="radio" aria-checked={range === 'current'} onClick={() => setRange('current')}>
-            目前這{current.length > 1 ? '兩' : ''}頁（第 {current.join('–')} 頁）
-          </button>
+      {music ? (
+        <div>
+          <p className="form-section-label">內容</p>
+          <div className="form-group">
+            <div className="settings-row">
+              <span>
+                音名
+                <span className="hint">{NOTE_NAMES_LABEL[nameStyle]}，寫在音符下面</span>
+              </span>
+              <Switch label="音名" checked={names} onChange={setNames} />
+            </div>
+            {music.hasLyrics && (
+              <div className="settings-row">
+                <span>歌詞</span>
+                <Switch label="歌詞" checked={lyrics} onChange={setLyrics} />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div>
+          <p className="form-section-label">範圍</p>
+          <div className="seg" role="radiogroup" aria-label="範圍">
+            <button role="radio" aria-checked={range === 'all'} onClick={() => setRange('all')}>
+              全部 {total} 頁
+            </button>
+            <button role="radio" aria-checked={range === 'current'} onClick={() => setRange('current')}>
+              目前這{current.length > 1 ? '兩' : ''}頁（第 {current.join('–')} 頁）
+            </button>
+          </div>
+        </div>
+      )}
 
       <div>
         <p className="form-section-label">標註</p>
@@ -133,7 +174,7 @@ export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
           <div className="settings-row">
             <span>
               包含標註
-              <span className="hint">{present.length ? '關掉就是乾淨的原譜' : '這首還沒有標註'}</span>
+              <span className="hint">{present.length ? (music ? '關掉就只有樂譜' : '關掉就是乾淨的原譜') : '這首還沒有標註'}</span>
             </span>
             <Switch label="包含標註" checked={withNotes && present.length > 0} onChange={setWithNotes} />
           </div>
@@ -150,7 +191,9 @@ export function ExportSheet({ score, current, pages, hidden, onClose }: Props) {
       </div>
 
       <p className="sub" style={{ margin: 0, fontSize: 13, lineHeight: 1.7 }}>
-        {format === 'pdf'
+        {music
+          ? `照 A4 紙重新排版，第一頁有標題，每頁有頁碼${music.transpose ? `；移調 ${music.transpose > 0 ? '+' : ''}${music.transpose}（${music.keyName}）也會一起套用` : ''}。${format === 'pdf' ? '列印很清楚（300 dpi）。' : '每一頁存成一張 PNG（長邊 2400 像素）。'}`
+          : format === 'pdf'
           ? score.source === 'pdf'
             ? 'PDF 會保留原譜的清晰度，標註疊在上面；列印也很清楚。'
             : '每一頁圖片放成 PDF 的一頁。'

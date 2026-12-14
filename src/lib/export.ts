@@ -2,6 +2,9 @@ import { drawItems } from './annot/draw';
 import { layerOf, PAGE_W, PAPER_PALETTE } from './annot/model';
 import { db } from './db';
 import { loadImage } from './images';
+import { measureBoxes, toPage } from './music/anchor';
+import { A4, layOutForPrint, svgCanvas, svgRoot } from './music/print';
+import { openEngine } from './music/verovio';
 import { canvasToBlob, closePdf, openPdf, renderPage, type PDFDocumentProxy } from './pdf';
 import type { NoteNames } from './settings';
 import { getBlob } from './sync/sync';
@@ -233,6 +236,67 @@ export async function exportScore(score: Score, o: ExportOptions, onProgress: Pr
   }
   const bytes = await out.save();
   return [new File([bytes as BlobPart], `${base}.pdf`, { type: 'application/pdf' })];
+}
+
+// ---- playable scores ---------------------------------------------------------------------
+
+export type MusicExportOptions = {
+  format: ExportFormat;
+  /** Annotation layers to include; empty for a clean copy. */
+  layers: AnnotLayer[];
+  /** Note names under the notes ('off' for none). */
+  names: NoteNames;
+  lyrics: boolean;
+  transpose: number;
+  /** Key after transposing, for the title block. */
+  keyName?: string;
+};
+
+/** Print resolution of engraved pages in a PDF, dots per inch. */
+const MUSIC_DPI = 300;
+const MM_PER_INCH = 25.4;
+
+/**
+ * A playable score laid out again on A4 paper (its own page breaks, title
+ * and page numbers), with names, lyrics and transposition as chosen.
+ * Annotations follow their measures onto the new pages.
+ */
+export async function exportMusic(score: Score, mei: string, o: MusicExportOptions, onProgress: Progress): Promise<File[]> {
+  const items = (await pageAnnotations(score.id, o.layers)).get(0) ?? [];
+  const base = safeFileName(score.title);
+  const eng = openEngine();
+  try {
+    onProgress(0, 0);
+    const total = await layOutForPrint(eng, mei, score, { lyrics: o.lyrics, names: o.names, transpose: o.transpose }, o.keyName);
+    onProgress(0, total);
+    const pdf = o.format === 'pdf' ? await (await import('pdf-lib')).PDFDocument.create() : null;
+    pdf?.setTitle(score.title);
+    const files: File[] = [];
+    for (let n = 1; n <= total; n++) {
+      const svg = await eng.page(n);
+      const widthPx = pdf ? (A4.w / MM_PER_INCH) * MUSIC_DPI : PNG_LONG_SIDE * (A4.w / A4.h);
+      const c = await svgCanvas(svg, widthPx);
+      if (items.length) {
+        const { boxes } = measureBoxes(svgRoot(svg));
+        paint(c.getContext('2d')!, toPage(items, boxes), c.width, o.names);
+      }
+      const blob = await canvasToBlob(c, 'image/png');
+      free(c);
+      if (pdf) {
+        const png = await pdf.embedPng(new Uint8Array(await blob.arrayBuffer()));
+        const w = A4_WIDTH_PT;
+        const h = (w * png.height) / png.width;
+        pdf.addPage([w, h]).drawImage(png, { x: 0, y: 0, width: w, height: h });
+      } else {
+        files.push(new File([blob], total === 1 ? `${base}.png` : `${base}-${String(n).padStart(2, '0')}.png`, { type: 'image/png' }));
+      }
+      onProgress(n, total);
+    }
+    if (pdf) return [new File([(await pdf.save()) as BlobPart], `${base}.pdf`, { type: 'application/pdf' })];
+    return files;
+  } finally {
+    eng.close();
+  }
 }
 
 // ---- handing files to the user ----------------------------------------------------------

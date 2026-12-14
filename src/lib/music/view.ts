@@ -14,7 +14,12 @@ export type ViewOptions = {
   lyrics: boolean;
   /** Fixed measures per line (phone landscape); each line becomes a page. */
   measuresPerLine?: number | null;
+  /** Printing: our own title block and page numbers instead of the recognised header. */
+  head?: PrintHead | null;
 };
+
+/** What goes above the music on the first printed page. */
+export type PrintHead = { title: string; left?: string; right?: string };
 
 export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   const doc = src.clone();
@@ -38,8 +43,45 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   if (labels.length <= 1) for (const l of [...labels, ...doc.all('labelAbbr')]) l.parentNode?.removeChild(l);
   // Play order from the repeat and jump marks as they are now (edits too).
   withExpansion(doc);
+  if (o.head) setPrintHead(doc, o.head);
   if (o.measuresPerLine) fixedLines(doc, o.measuresPerLine);
   return doc.toString();
+}
+
+/** Verovio's transpose option for a number of semitones. */
+export function transposeArg(semitones: number): string {
+  if (!semitones) return '';
+  return semitones > 0 ? `+${semitones}` : String(semitones);
+}
+
+/**
+ * Title (and composer) on the first page, page numbers on every page. The
+ * header a recognised score comes with is mostly stray words, so it goes.
+ * Verovio draws these with `header` / `footer` set to 'encoded'.
+ */
+function setPrintHead(doc: MeiDoc, h: PrintHead) {
+  for (const tag of ['pgHead', 'pgFoot']) for (const el of doc.all(tag)) el.parentNode?.removeChild(el);
+  const scoreDef = doc.all('scoreDef')[0];
+  if (!scoreDef) return;
+  const text = (s: string, attrs: Record<string, string> = {}) => {
+    const r = doc.create('rend', attrs);
+    r.textContent = s;
+    return r;
+  };
+  const head = doc.create('pgHead', { func: 'first' });
+  const title = doc.create('rend', { halign: 'center', valign: 'top' });
+  title.appendChild(text(h.title, { fontsize: 'x-large' }));
+  head.appendChild(title);
+  if (h.left) head.appendChild(text(h.left, { halign: 'left', valign: 'bottom' }));
+  if (h.right) head.appendChild(text(h.right, { halign: 'right', valign: 'bottom' }));
+  const foot = doc.create('pgFoot', { func: 'all' });
+  const num = doc.create('rend', { halign: 'center', valign: 'bottom' });
+  const n = doc.create('num', { label: 'page' });
+  n.textContent = '#';
+  num.appendChild(n);
+  foot.appendChild(num);
+  scoreDef.insertBefore(foot, scoreDef.firstChild);
+  scoreDef.insertBefore(head, foot);
 }
 
 function replaceWithSpace(doc: MeiDoc, el: Element) {

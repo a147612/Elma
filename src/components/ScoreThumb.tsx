@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useBlobUrl } from '../hooks/useBlobUrl';
 import type { Score } from '../lib/types';
 
@@ -5,6 +6,12 @@ import type { Score } from '../lib/types';
 export function ScoreThumb({ score, className = '', style }: { score: Score; className?: string; style?: React.CSSProperties }) {
   const ref = score.thumbId ? { id: score.thumbId, role: 'thumb' as const, mime: 'image/jpeg', size: 0 } : null;
   const url = useBlobUrl(ref, score.id, true);
+  // Scores imported from MusicXML get a picture of their first engraved page.
+  const engrave = !score.thumbId && !!score.music && score.source === 'musicxml';
+  useEffect(() => {
+    if (engrave) void import('../lib/music/thumb').then((m) => m.ensureMusicThumb(score));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engrave, score.id]);
   return (
     <span className={`thumb ${className}`} style={style}>
       {url ? <img src={url} alt="" draggable={false} /> : <Sketch seed={score.id} />}

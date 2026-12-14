@@ -1,7 +1,7 @@
 {
   "name": "elma",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "description": "エルマ — personal sheet-music PWA",
   "scripts": {

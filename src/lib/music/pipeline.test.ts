@@ -12,7 +12,8 @@ import { buildSchedule, factsOf, type Schedule } from './schedule';
 import { makeHandlers } from './verovioCore';
 import { addNoteNames, nameFor, viewCopy, widenCjk } from './view';
 import { playOrder, withExpansion } from './unfold';
-import { fromPage, mergePage, toPage, type MeasureBox } from './anchor';
+import { fromPage, measureBoxes, mergePage, toPage, type MeasureBox } from './anchor';
+import { PRINT_OPTIONS, printHead, svgAspect } from './print';
 import type { AnnotItem } from '../types';
 import xml from './__fixtures__/test.musicxml?raw';
 
@@ -420,5 +421,34 @@ describe('play order', () => {
     withExpansion(doc);
     expect(doc.measures().length).toBe(8);
     expect(doc.all('expansion').length).toBe(1);
+  });
+});
+
+describe('printing on A4', () => {
+  it('lays out pages with our title, page numbers and measure positions for annotations', () => {
+    const score = { title: '夜明けの手紙', composer: 'テスト', arranger: '' } as Parameters<typeof printHead>[0];
+    const src = new MeiDoc(mei);
+    // A recognised score brings stray words as its header: they go.
+    const junk = src.create('pgHead');
+    junk.textContent = '駒F';
+    src.all('scoreDef')[0].appendChild(junk);
+    const view = viewCopy(src, { showHidden: false, lyrics: true, head: printHead(score, 2, 'D') });
+    expect(view).not.toContain('駒F');
+    const r = v.load({ mei: widenCjk(view), options: PRINT_OPTIONS, transpose: '+2', withPitches: false, returnMei: false });
+    expect(r.pages).toBe(1);
+    const svg = v.page({ n: 1 });
+    expect(svg).toContain('class="pgHead"');
+    expect(svg).toContain('作曲 テスト');
+    expect(svg).toContain('移調 +2（D）');
+    expect(/class="pgFoot"[\s\S]*?>1</.test(svg.replace(/\u200b/g, ''))).toBe(true);
+    expect(svgAspect(svg)).toBeCloseTo(210 / 297, 2);
+    const div = document.createElement('div');
+    div.innerHTML = svg;
+    const { boxes } = measureBoxes(div);
+    expect(boxes).toHaveLength(8);
+    const first = boxes[0];
+    const shown = toPage([{ id: 't', u: 1, t: 'text', x: 1, y: -2, text: '慢', color: 'warm', size: 2, m: first.id } as AnnotItem], boxes);
+    expect(shown).toHaveLength(1);
+    expect((shown[0] as { x: number }).x).toBeCloseTo(first.x + first.sp, 0);
   });
 });

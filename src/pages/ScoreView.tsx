@@ -678,6 +678,7 @@ export function InfoBody({
   rows,
   onEdit,
   onExport,
+  onOriginal,
   download,
   musicMode,
   extra,
@@ -685,8 +686,10 @@ export function InfoBody({
   score: Score;
   rows: [string, React.ReactNode][];
   onEdit: () => void;
-  /** Picture mode: export with annotations. Playable mode: back to the original pages. */
+  /** Export as PDF or PNG (with annotations). */
   onExport?: () => void;
+  /** Playable mode: back to the original pages. */
+  onOriginal?: () => void;
   download: () => void;
   musicMode?: boolean;
   extra?: React.ReactNode;
@@ -726,7 +729,12 @@ export function InfoBody({
         </button>
         {onExport && (
           <button className="btn btn--block" onClick={onExport}>
-            {musicMode ? <IconPage size={18} /> : <IconShare size={18} />} {musicMode ? '看原譜（PDF／圖片、匯出）' : '匯出 PDF／圖片'}
+            <IconShare size={18} /> 匯出 PDF／圖片
+          </button>
+        )}
+        {onOriginal && (
+          <button className="btn btn--block" onClick={onOriginal}>
+            <IconPage size={18} /> 看原譜（PDF／圖片）
           </button>
         )}
         <button className="btn btn--block" onClick={download}>
