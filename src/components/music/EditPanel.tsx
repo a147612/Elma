@@ -4,6 +4,7 @@ import {
   addControl,
   deleteNote,
   describe,
+  fillLyrics,
   hideOthers,
   isHidden,
   keepOnly,
@@ -15,8 +16,11 @@ import {
   setDuration,
   setLyric,
   showChord,
+  splitLyrics,
   stepPitch,
+  tieFrom,
   toggleHidden,
+  toggleTie,
   toggleRepeat,
   type Dur,
   type EditResult,
@@ -192,6 +196,9 @@ export function EditPanel(p: Props) {
               <button className="edit-btn" aria-pressed={!!el && isHidden(el)} onClick={() => run('隱藏', toggleHidden)}>
                 {el && isHidden(el) ? '顯示這個音' : '隱藏這個音'}
               </button>
+              <button className="edit-btn" aria-pressed={!!selected && !!tieFrom(doc, selected)} onClick={() => run('連結線', toggleTie)}>
+                {selected && tieFrom(doc, selected) ? '拿掉連結線' : '連到下一個音'}
+              </button>
             </>
           )}
           {isRest && (
@@ -316,7 +323,53 @@ function LyricEditor({ doc, rev, selected, onSelect, apply }: { doc: MeiDoc; rev
     }
   };
 
-  if (!ok) return <p className="annot-hint">先點一個音符，再輸入這個音要唱的字。按 Enter 會跳到下一個音。</p>;
+  const [pasting, setPasting] = useState(false);
+  const [pasted, setPasted] = useState('');
+  const syllables = splitLyrics(pasted);
+
+  if (!ok) return <p className="annot-hint">先點一個音符，再輸入這個音要唱的字。按 Enter 會跳到下一個音。也可以點第一個音，再貼上一整段歌詞。</p>;
+  if (pasting)
+    return (
+      <div className="edit-grid">
+        <div className="seg seg--small" role="radiogroup" aria-label="第幾段歌詞">
+          {[1, 2, 3].map((n) => (
+            <button key={n} role="radio" aria-checked={verse === n} onClick={() => setVerse(n)}>
+              第 {n} 段
+            </button>
+          ))}
+        </div>
+        <textarea
+          className="lyric-paste"
+          value={pasted}
+          onChange={(e) => setPasted(e.target.value)}
+          placeholder="貼上歌詞（最好是平假名），例如：きょうも いい てんき あしたも はれる"
+          aria-label="整段歌詞"
+          rows={4}
+          autoFocus
+        />
+        <p className="annot-hint">
+          {syllables.length
+            ? `共 ${syllables.length} 個音節：${syllables.slice(0, 12).join(' ')}${syllables.length > 12 ? ' …' : ''}。會從選到的音開始，一個音填一個，跳過休止符和延長線連著的音，原本那段的字會被換掉。`
+            : '一個假名填一個音，小字（ゃ、ょ）跟著前一個字；ー 自己佔一個音。想讓「っ」自己佔一個音，就在它前面空一格。'}
+        </p>
+        <div className="lyric-paste__actions">
+          <button className="btn" onClick={() => setPasting(false)}>
+            取消
+          </button>
+          <button
+            className="btn btn--primary"
+            disabled={!syllables.length}
+            onClick={() => {
+              apply('貼上歌詞', (d) => fillLyrics(d, selected!, verse, syllables));
+              setPasting(false);
+              setPasted('');
+            }}
+          >
+            從這個音開始填
+          </button>
+        </div>
+      </div>
+    );
   return (
     <div className="edit-grid">
       <div className="seg seg--small" role="radiogroup" aria-label="第幾段歌詞">
@@ -350,6 +403,9 @@ function LyricEditor({ doc, rev, selected, onSelect, apply }: { doc: MeiDoc; rev
         </button>
       </div>
       <p className="annot-hint">一個音一個字（或一個音節）。按 Enter 跳到下一個音，空白會刪掉這個音的歌詞。</p>
+      <button className="btn btn--small" onClick={() => setPasting(true)}>
+        貼上一整段歌詞…
+      </button>
     </div>
   );
 }

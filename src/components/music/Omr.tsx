@@ -28,7 +28,7 @@ export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => vo
   useEffect(() => {
     if (score.omr?.status === 'running') pollSoon();
   }, [score.omr?.status]);
-  if (score.music)
+  if (score.music && score.omr?.status !== 'running')
     return (
       <button className="layer-chip layer-chip--play" onClick={() => void updateProgress(score.id, { view: 'music' })}>
         <span aria-hidden="true">♪</span> 可播放的樂譜
@@ -51,6 +51,26 @@ export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => vo
       <span aria-hidden="true">♪</span> 轉成可播放
     </button>
   );
+}
+
+/** In the playable view: only while a new recognition runs or after it failed. */
+export function OmrStatusChip({ score, onOpen }: { score: Score; onOpen: () => void }) {
+  useEffect(() => {
+    if (score.omr?.status === 'running') pollSoon();
+  }, [score.omr?.status]);
+  if (score.omr?.status === 'running')
+    return (
+      <button className="layer-chip layer-chip--busy" onClick={onOpen}>
+        <span className="spinner" aria-hidden="true" /> 重新辨識中…
+      </button>
+    );
+  if (score.omr?.status === 'failed')
+    return (
+      <button className="layer-chip" onClick={onOpen}>
+        重新辨識失敗
+      </button>
+    );
+  return null;
 }
 
 export function OmrSheet({ score, onClose }: { score: Score; onClose: () => void }) {
@@ -94,9 +114,11 @@ export function OmrSheet({ score, onClose }: { score: Score; onClose: () => void
   };
 
   const canStart = !!ready?.cloud && !!ready?.token;
+  // Already playable: recognise again (a newer recogniser), replacing the notes.
+  const again = !!score.music;
   return (
     <Sheet
-      title="轉成可播放的樂譜"
+      title={again ? '重新辨識' : '轉成可播放的樂譜'}
       onClose={onClose}
       footer={
         <>
@@ -110,7 +132,7 @@ export function OmrSheet({ score, onClose }: { score: Score; onClose: () => void
             </button>
           ) : (
             <button className="btn btn--primary" onClick={() => void start()} disabled={busy || !canStart}>
-              {busy ? '準備中…' : omr?.status === 'failed' ? '再試一次' : '開始辨識'}
+              {busy ? '準備中…' : omr?.status === 'failed' ? '再試一次' : again ? '重新辨識' : '開始辨識'}
             </button>
           )}
         </>
@@ -135,6 +157,11 @@ export function OmrSheet({ score, onClose }: { score: Score; onClose: () => void
             <p className="sub">琴譜會維持圖片模式：看譜、標註、節拍器都照常可以用。印得清楚、拍得正的譜比較容易成功。</p>
           </div>
         </div>
+      ) : again ? (
+        <p style={{ margin: 0, lineHeight: 1.75, fontSize: 15 }}>
+          用最新的辨識程式把原譜（{score.source === 'pdf' ? 'PDF' : '照片'}）再辨識一次，完成後<strong>取代目前可播放的樂譜</strong>
+          {score.music?.fixes ? `：你在「編輯音符」改過的 ${score.music.fixes} 處會不見` : ''}。標註會保留。辨識期間照樣可以看譜、播放。
+        </p>
       ) : (
         <p style={{ margin: 0, lineHeight: 1.75, fontSize: 15 }}>
           把這份 {score.source === 'pdf' ? 'PDF' : '照片'} 辨識成五線譜資料，就能

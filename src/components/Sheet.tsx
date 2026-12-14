@@ -21,7 +21,10 @@ export function Sheet({ title, onClose, children, footer, wide, action }: Props)
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      // Only the sheet closes: the viewer behind must not take Escape as 「返回」.
+      e.stopPropagation();
+      onClose();
     };
     document.addEventListener('keydown', onKey);
     const overflow = document.body.style.overflow;

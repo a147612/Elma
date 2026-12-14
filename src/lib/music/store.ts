@@ -5,6 +5,7 @@ import { getBlob } from '../sync/sync';
 import type { KeySig, Score, ScoreMusic } from '../types';
 import { MeiDoc } from './mei';
 import { verovio } from './verovio';
+import { musicXmlText } from './musicxml';
 
 // Reading and writing the playable version of a score.
 
@@ -46,10 +47,7 @@ export async function saveMei(scoreId: string, text: string, fixesAdded: number)
 
 /** MusicXML text or .mxl bytes from a file. */
 export async function readMusicXml(blob: Blob): Promise<{ text?: string; zip?: ArrayBuffer }> {
-  const buf = await blob.arrayBuffer();
-  const head = new Uint8Array(buf.slice(0, 4));
-  if (head[0] === 0x50 && head[1] === 0x4b) return { zip: buf }; // "PK": compressed .mxl
-  return { text: new TextDecoder().decode(buf) };
+  return { text: musicXmlText(await blob.arrayBuffer()) };
 }
 
 /** Several .mxl movements (Audiveris splits some books): keep the longest. */

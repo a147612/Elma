@@ -407,6 +407,92 @@ export function setLyric(doc: MeiDoc, id: string, n: number, text: string): Edit
   });
 }
 
+const SMALL_KANA = new Set('ぁぃぅぇぉゃゅょゎゕゖァィゥェォャュョヮヵヶ');
+const SOKUON = new Set('っッ');
+const KANA_OR_KANJI = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]/;
+const LATIN = /[A-Za-z0-9\u00c0-\u024f'’]/;
+
+/**
+ * Pasted lyrics → one syllable per note. Each kana or kanji is a syllable,
+ * a small kana (ゃ, ょ…) goes with the one before, and so does っ unless a
+ * space comes first ("きー っと" → き ー っ と). ー is a syllable of its own
+ * (a held vowel). Latin words stay whole; a hyphen splits them (Lo-ve).
+ * Spaces and line breaks only separate; punctuation is dropped.
+ */
+export function splitLyrics(text: string): string[] {
+  const out: string[] = [];
+  let word = '';
+  let spaced = true;
+  const flush = () => {
+    if (word) out.push(word);
+    word = '';
+  };
+  for (const ch of text.normalize('NFKC').replace(/[\u200b]/g, '')) {
+    if (LATIN.test(ch)) {
+      word += ch;
+      spaced = false;
+      continue;
+    }
+    flush();
+    if (/\s/.test(ch)) {
+      spaced = true;
+      continue;
+    }
+    if (ch === '-') continue;
+    if ((SMALL_KANA.has(ch) || (SOKUON.has(ch) && !spaced)) && out.length && KANA_OR_KANJI.test(out[out.length - 1])) {
+      out[out.length - 1] += ch;
+    } else if (KANA_OR_KANJI.test(ch)) {
+      out.push(ch);
+    }
+    spaced = false;
+  }
+  flush();
+  return out;
+}
+
+/** The notes (or chords) that can take a syllable, from this one on: same staff and voice, no rests, no tied-over notes. */
+function singableFrom(doc: MeiDoc, id: string): Element[] {
+  const el = doc.el(id);
+  if (!el) return [];
+  const staffN = doc.staffOf(el);
+  const layerN = closest(el, 'layer')?.getAttribute('n') ?? '1';
+  const tieEnds = doc.tieEnds();
+  const events: Element[] = [];
+  for (const st of doc.all('staff')) {
+    if (Number(st.getAttribute('n') ?? 1) !== staffN) continue;
+    for (const ly of Array.from(st.children)) {
+      if (ly.localName !== 'layer' || (ly.getAttribute('n') ?? '1') !== layerN) continue;
+      for (const n of doc.all('note', ly)) {
+        const ev = doc.eventOf(n);
+        if (n.getAttribute('grace') || ev.getAttribute('grace') || events.includes(ev)) continue;
+        const notes = ev.localName === 'chord' ? doc.chordNotes(ev) : [n];
+        if (notes.every((x) => doc.isTieEnd(x, tieEnds))) continue;
+        events.push(ev);
+      }
+    }
+  }
+  const start = events.indexOf(doc.eventOf(el));
+  return start < 0 ? [] : events.slice(start);
+}
+
+/** 貼上歌詞: one syllable per note from the selected note on, in verse `n`. */
+export function fillLyrics(doc: MeiDoc, id: string, n: number, syllables: string[]): EditResult {
+  const hosts = singableFrom(doc, id).slice(0, syllables.length);
+  if (!hosts.length) throw new Error('從這個音往後沒有可以填歌詞的音');
+  return new Editor(doc).run('貼上歌詞', hosts, () => {
+    hosts.forEach((host, i) => {
+      const verse = Array.from(host.children).find((c) => c.localName === 'verse' && (c.getAttribute('n') ?? '1') === String(n));
+      const v = verse ?? host.appendChild(doc.create('verse', { n }));
+      while (v.firstChild) v.removeChild(v.firstChild);
+      const syl = doc.create('syl');
+      syl.textContent = syllables[i];
+      v.appendChild(syl);
+    });
+    const last = hosts[hosts.length - 1];
+    return last.localName === 'chord' ? idOf(doc.chordNotes(last)[0]) : idOf(last);
+  });
+}
+
 // ---- whole-score simplification ---------------------------------------------------------
 
 /**
@@ -464,6 +550,56 @@ export function describe(doc: MeiDoc, id: string, nameOf: (midi: number, pname: 
 export { keyAlter, controlsInMeasure, closest };
 
 /** The next note or chord in the same staff and voice (for typing lyrics). */
+/** The tie that starts on this note, if any (a <tie> element or the note's own @tie). */
+export function tieFrom(doc: MeiDoc, id: string): Element | null {
+  return doc.all('tie').find((t) => t.getAttribute('startid') === `#${id}`) ?? null;
+}
+
+/** The note of the same pitch in the very next event of this voice (rests stop it). */
+function tieTarget(doc: MeiDoc, note: Element): Element | null {
+  const staffN = doc.staffOf(note);
+  const layerN = closest(note, 'layer')?.getAttribute('n') ?? '1';
+  const events: Element[] = [];
+  for (const st of doc.all('staff')) {
+    if (Number(st.getAttribute('n') ?? 1) !== staffN) continue;
+    for (const ly of Array.from(st.children)) {
+      if (ly.localName !== 'layer' || (ly.getAttribute('n') ?? '1') !== layerN) continue;
+      for (const x of Array.from(ly.getElementsByTagName('*'))) {
+        if (!['note', 'rest', 'mRest', 'space'].includes(x.localName) || x.getAttribute('grace')) continue;
+        const ev = doc.eventOf(x);
+        if (!events.includes(ev)) events.push(ev);
+      }
+    }
+  }
+  const next = events[events.indexOf(doc.eventOf(note)) + 1];
+  if (!next) return null;
+  const notes = next.localName === 'chord' ? doc.chordNotes(next) : next.localName === 'note' ? [next] : [];
+  const pname = note.getAttribute('pname');
+  const oct = note.getAttribute('oct');
+  return notes.find((n) => n.getAttribute('pname') === pname && n.getAttribute('oct') === oct) ?? null;
+}
+
+/** 連結線: tie this note to the same pitch in the next event, or take its tie away. */
+export function toggleTie(doc: MeiDoc, id: string): EditResult {
+  const note = need(doc, id);
+  if (note.localName !== 'note') throw new Error('先點一個音符');
+  const tie = tieFrom(doc, id);
+  if (tie) {
+    const end = doc.el((tie.getAttribute('endid') ?? '').replace(/^#/, ''));
+    return new Editor(doc).run('拿掉連結線', [tie.parentElement, note, end], () => {
+      tie.parentNode?.removeChild(tie);
+      return id;
+    });
+  }
+  const target = tieTarget(doc, note);
+  if (!target) throw new Error('下一個音和這個音不一樣高，不能用連結線連起來');
+  const measure = doc.measureOf(note)!;
+  return new Editor(doc).run('加連結線', [measure, target], () => {
+    measure.appendChild(doc.create('tie', { staff: String(doc.staffOf(note)), startid: `#${id}`, endid: `#${idOf(target)}` }));
+    return id;
+  });
+}
+
 export function nextEvent(doc: MeiDoc, id: string, dir: 1 | -1 = 1): string | null {
   const el = doc.el(id);
   if (!el) return null;

@@ -38,7 +38,10 @@ import { EditPanel, type Apply } from './EditPanel';
 import { MARKS, MusicPage, PICKABLE } from './MusicPage';
 import { useEngraving, type MusicLayout } from './useEngraving';
 import { CreateVersionSheet } from '../VersionsSection';
+import { Sheet } from '../Sheet';
+import { OmrSheet, OmrStatusChip } from './Omr';
 import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
+import { PageButton, PageJumpSheet } from '../viewer/PageJump';
 import { scoreMeta } from '../../lib/scoreText';
 import { getBlob } from '../../lib/sync/sync';
 
@@ -110,6 +113,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const [annotating, setAnnotating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [infoSheet, setInfoSheet] = useState(false);
+  const [omrOpen, setOmrOpen] = useState(false);
   const [metroOpen, setMetroOpen] = useState(false);
   const [pop, setPop] = useState<null | 'tempo' | 'transpose' | 'pen'>(null);
   const [mark, setMark] = useState<{ kind: string; x: number; y: number } | null>(null);
@@ -589,7 +594,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   // ---- keyboard ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (infoOpen || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      // A sheet (資訊, page jump, 辨識…) handles its own keys; Escape closes it, not the score.
+      if (infoOpen || document.querySelector('.sheet-scrim') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (editing) (e.shiftKey ? redoEdit : undoEdit)();
@@ -667,7 +673,12 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const hasLyrics = useMemo(() => !!doc && doc.all('verse').length > 0, [doc, rev]);
 
   const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : mode === 'single' ? `第 ${page} / ${total} 頁` : `${score.music?.measures ?? doc?.measures().length ?? 0} 小節`;
-  const subtitle = [pageText, transpose ? `${keyNow}（移調 ${trLabel}）` : score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
+  const subRest = [transpose ? `${keyNow}（移調 ${trLabel}）` : score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const jumpToMeasure = (k: number) => {
+    const m = doc?.measures()[k - 1];
+    if (m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n, true));
+  };
 
   const chips = (
     <LayerChips
@@ -686,6 +697,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       }
       after={
         <>
+          <OmrStatusChip score={score} onOpen={() => setOmrOpen(true)} />
           {hasLyrics && (
             <button className="layer-chip" aria-pressed={lyrics} onClick={() => void updateProgress(score.id, { lyrics: !lyrics })}>
               <span className="layer-chip__dot" style={{ background: 'var(--warm)' }} />
@@ -844,7 +856,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         </button>
         <div className="viewer__title">
           <h1 className="ellipsis">{score.title}</h1>
-          <span className="ellipsis">{layout === 'wide' ? [scoreMeta(score, ['composer', 'tempo']), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
+          <div className="viewer__sub">
+            {layout === 'wide' && scoreMeta(score, ['composer', 'tempo']) && <span className="ellipsis">{scoreMeta(score, ['composer', 'tempo'])} ·</span>}
+            <PageButton text={pageText} onClick={() => setJumpOpen(true)} />
+            {subRest && <span className="ellipsis">· {subRest}</span>}
+          </div>
         </div>
         {(layout === 'wide' || mode === 'lines') && chips}
         <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={() => void updateScore(score.id, { favorite: !score.favorite })} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
@@ -860,7 +876,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             <IconSidebar size={21} />
           </button>
         ) : (
-          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setInfoOpen(true)}>
+          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setInfoSheet(true)}>
             <IconInfo size={21} />
           </button>
         )}
@@ -920,7 +936,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             ) : tab === 'annot' && annotating ? (
               annotBar('panel')
             ) : (
-              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onOriginal={onOriginal} />
+              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
           </aside>
         )}
@@ -973,13 +989,36 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         </div>
       )}
 
+      {jumpOpen && (
+        <PageJumpSheet
+          total={mode === 'single' || mode === 'spread' ? total : 0}
+          current={page}
+          onPick={(n) => reveal(n)}
+          onClose={() => setJumpOpen(false)}
+          measures={{ count: doc?.measures().length ?? 0, onPick: jumpToMeasure }}
+        />
+      )}
+      {infoSheet && (
+        <Sheet title="琴譜資訊" onClose={() => setInfoSheet(false)}>
+          <div className="info-sheet">
+            <MusicInfo
+              score={score}
+              onEdit={() => (setInfoSheet(false), setInfoOpen(true))}
+              onDownload={() => void download()}
+              onOriginal={onOriginal && (() => (setInfoSheet(false), onOriginal()))}
+              onRerun={onOriginal && (() => (setInfoSheet(false), setOmrOpen(true)))}
+            />
+          </div>
+        </Sheet>
+      )}
       {infoOpen && <EditScoreSheet score={score} onClose={() => setInfoOpen(false)} />}
+      {omrOpen && <OmrSheet score={score} onClose={() => setOmrOpen(false)} />}
       {simplifying && <CreateVersionSheet score={score} from={score} onClose={() => setSimplifying(false)} />}
     </div>
   );
 }
 
-function MusicInfo({ score, onEdit, onDownload, onOriginal }: { score: Score; onEdit: () => void; onDownload: () => void; onOriginal?: () => void }) {
+function MusicInfo({ score, onEdit, onDownload, onOriginal, onRerun }: { score: Score; onEdit: () => void; onDownload: () => void; onOriginal?: () => void; onRerun?: () => void }) {
   const cats = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const rows: [string, React.ReactNode][] = [
@@ -995,7 +1034,26 @@ function MusicInfo({ score, onEdit, onDownload, onOriginal }: { score: Score; on
   ];
   return (
     <>
-      <InfoBody score={score} rows={rows} onEdit={onEdit} onExport={onOriginal} download={onDownload} musicMode />
+      <InfoBody
+        score={score}
+        rows={rows}
+        onEdit={onEdit}
+        onExport={onOriginal}
+        download={onDownload}
+        musicMode
+        extra={
+          onRerun &&
+          score.music?.from === 'omr' &&
+          score.omr?.status !== 'running' && (
+            <div className="rerun">
+              <span className="hint">辨識結果怪怪的？辨識程式更新後，可以用原譜重新辨識一次。</span>
+              <button className="btn btn--small" onClick={onRerun}>
+                重新辨識
+              </button>
+            </div>
+          )
+        }
+      />
     </>
   );
 }
