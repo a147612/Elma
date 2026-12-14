@@ -23,7 +23,7 @@ import time
 import urllib.request
 import zipfile
 
-AUDIVERIS = '/opt/audiveris/bin/Audiveris'
+AUDIVERIS = os.environ.get('AUDIVERIS') or '/opt/audiveris/bin/Audiveris'
 WORK = os.path.abspath('omr-work')
 HERE = os.path.dirname(os.path.abspath(__file__))
 

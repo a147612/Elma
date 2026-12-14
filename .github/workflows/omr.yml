@@ -74,10 +74,14 @@ jobs:
           done
           ls -la ~/audiveris ~/audiveris/tessdata
 
-      - name: Install Audiveris
+      - name: Unpack Audiveris
+        # The package is self-contained (it bundles its own Java); unpacking it
+        # skips the desktop-menu install scripts that fail on a headless runner.
         run: |
-          sudo apt-get install -y --no-install-recommends ~/audiveris/*.deb >/dev/null
-          ls /opt/audiveris/bin
+          mkdir -p ~/audiveris/root
+          [ -x ~/audiveris/root/opt/audiveris/bin/Audiveris ] || dpkg-deb -x ~/audiveris/*.deb ~/audiveris/root
+          echo "AUDIVERIS=$HOME/audiveris/root/opt/audiveris/bin/Audiveris" >> "$GITHUB_ENV"
+          ls ~/audiveris/root/opt/audiveris/bin
 
       - name: Recognise
         env:
