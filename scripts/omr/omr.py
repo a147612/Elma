@@ -85,6 +85,10 @@ def recognise(pdf, lang, text=True):
         AUDIVERIS, '-batch', '-transcribe', '-export',
         '-output', out,
         '-constant', f'org.audiveris.omr.text.Language.defaultSpecification={lang}',
+        # 5.11.0 reads past the end of its guesses for a metronome mark's note
+        # (MetronomeInter.recognizeNote) when fewer than 5 come back; asking
+        # for only the best guess avoids the crash and loses nothing.
+        '-constant', 'org.audiveris.omr.sig.inter.MetronomeInter.maxEvaluationRank=1',
         '--', pdf,
     ]
     print('running:', ' '.join(cmd[:-1]), '<score.pdf>', flush=True)
