@@ -1,6 +1,7 @@
 import { noteName } from '../annot/model';
 import type { NoteNames } from '../settings';
 import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, stepIndex } from './mei';
+import { withExpansion } from './unfold';
 
 // What Verovio engraves is a copy of the stored score, adjusted for the view:
 // hidden notes taken out (or dimmed while editing), lyrics on or off, line
@@ -35,6 +36,8 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   // A lone "Piano" label only takes room from the first line.
   const labels = doc.all('label').filter((l) => closest(l, 'scoreDef'));
   if (labels.length <= 1) for (const l of [...labels, ...doc.all('labelAbbr')]) l.parentNode?.removeChild(l);
+  // Play order from the repeat and jump marks as they are now (edits too).
+  withExpansion(doc);
   if (o.measuresPerLine) fixedLines(doc, o.measuresPerLine);
   return doc.toString();
 }

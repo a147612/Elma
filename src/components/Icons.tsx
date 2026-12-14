@@ -192,3 +192,19 @@ export const IconCopy = (p: P) => (
     <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
   </svg>
 );
+/** 𝄋 Segno (music fonts on phones draw it too small to read on a button). */
+export const IconSegno = (p: P) => (
+  <svg {...base(p, 1.8)}>
+    <path d="M15.6 7.6c-.4-1.6-1.9-2.6-3.6-2.6-2 0-3.5 1.2-3.5 2.8 0 3.7 7 2.6 7 6.5 0 1.7-1.6 3-3.6 3-1.8 0-3.1-.9-3.6-2.5" />
+    <path d="M7 19 17 5" />
+    <circle cx="6.6" cy="12.6" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="17.4" cy="11.4" r="1.5" fill="currentColor" stroke="none" />
+  </svg>
+);
+/** 𝄌 Coda. */
+export const IconCoda = (p: P) => (
+  <svg {...base(p, 1.8)}>
+    <ellipse cx="12" cy="12" rx="5" ry="6.3" />
+    <path d="M12 2.5v19M3.5 12h17" />
+  </svg>
+);

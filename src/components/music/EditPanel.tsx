@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   addChordTone,
   addControl,
@@ -21,15 +21,17 @@ import {
   tieFrom,
   toggleHidden,
   toggleTie,
+  toggleJump,
   toggleRepeat,
   type Dur,
   type EditResult,
 } from '../../lib/music/edit';
 import { idOf, MeiDoc } from '../../lib/music/mei';
+import { jumpOf, type Jump } from '../../lib/music/unfold';
 import { nameFor } from '../../lib/music/view';
 import { useSettings } from '../../lib/settings';
 import type { Score } from '../../lib/types';
-import { IconCopy, IconRedo, IconUndo } from '../Icons';
+import { IconCoda, IconCopy, IconRedo, IconSegno, IconUndo } from '../Icons';
 
 export type Apply = (label: string, fn: (doc: MeiDoc) => EditResult) => void;
 
@@ -51,6 +53,16 @@ type Props = {
 };
 
 type Tab = 'note' | 'mark' | 'lyric';
+
+/** 跳記號: 𝄋 and 𝄌 go where the measure starts, the others where it ends. */
+const JUMPS: [Jump, ReactNode, string][] = [
+  ['segno', <IconSegno size={22} />, 'Segno（D.S. 跳回來的地方）'],
+  ['tocoda', <>To <IconCoda size={18} /></>, 'To Coda（跳到 Coda）'],
+  ['coda', <><IconCoda size={18} /> Coda</>, 'Coda（To Coda 跳過來的地方）'],
+  ['ds', 'D.S.', 'D.S.（跳回 Segno）'],
+  ['dc', 'D.C.', 'D.C.（跳回開頭）'],
+  ['fine', 'Fine', 'Fine（跳回去後在這裡結束）'],
+];
 
 const DURS: { d: Dur; label: string; glyph: string }[] = [
   { d: '1', label: '全音符', glyph: '𝅝' },
@@ -262,11 +274,24 @@ export function EditPanel(p: Props) {
                   <button className="edit-btn" onClick={() => p.apply('反覆結束', (d) => toggleRepeat(d, mId, 'end'))}>
                     反覆結束 𝄇
                   </button>
+                  <div className="edit-row edit-row--jumps" role="group" aria-label="跳記號">
+                    {JUMPS.map(([j, label, aria]) => (
+                      <button
+                        key={j}
+                        className="edit-btn edit-btn--jump"
+                        aria-label={aria}
+                        aria-pressed={!!measure && Array.from(measure.children).some((c) => jumpOf(c) === j)}
+                        onClick={() => p.apply(aria, (d) => toggleJump(d, mId, j))}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </>
               )}
             </>
           )}
-          <p className="annot-hint">要拿掉記號：點一下譜上的記號，再按「刪除這個記號」。</p>
+          <p className="annot-hint">要拿掉記號：點一下譜上的記號，再按「刪除這個記號」。跳記號（𝄋、D.S.、𝄌…）加在選到的音所在的小節，再按一次就拿掉。</p>
         </div>
       )}
 

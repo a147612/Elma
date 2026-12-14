@@ -4,13 +4,14 @@
 import createVerovioModule from 'verovio/wasm';
 import { VerovioToolkit } from 'verovio/esm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addControl, deleteNote, fillLyrics, hideOthers, isHidden, keepOnly, lyricOf, restToNote, setAccidental, setDuration, setLyric, simplifyAll, splitLyrics, stepPitch, tieFrom, toggleHidden, toggleTie } from './edit';
+import { addControl, deleteNote, fillLyrics, hideOthers, isHidden, keepOnly, lyricOf, restToNote, setAccidental, setDuration, setLyric, simplifyAll, splitLyrics, stepPitch, tieFrom, toggleHidden, toggleJump, toggleRepeat, toggleTie } from './edit';
 import { musicXmlText, tidyMusicXml } from './musicxml';
 import { zipSync, strToU8 } from 'fflate';
 import { idOf, MeiDoc, restore } from './mei';
 import { buildSchedule, factsOf, type Schedule } from './schedule';
 import { makeHandlers } from './verovioCore';
 import { addNoteNames, nameFor, viewCopy, widenCjk } from './view';
+import { playOrder, withExpansion } from './unfold';
 import { fromPage, mergePage, toPage, type MeasureBox } from './anchor';
 import type { AnnotItem } from '../types';
 import xml from './__fixtures__/test.musicxml?raw';
@@ -333,5 +334,91 @@ describe('annotations on measures', () => {
     const other = { ...fromPage([item], boxes)[0], id: 'b', m: 'm9' };
     const merged = mergePage([other], boxes, [item]);
     expect(merged.map((x) => x.id).sort()).toEqual(['a', 'b']);
+  });
+});
+
+// A line of whole notes, one per measure, with marks: `marks[n]` is put in measure n.
+function jumpScore(count: number, marks: Record<number, { before?: string; after?: string; left?: string; right?: string }>): string {
+  const steps = 'CDEFGAB';
+  let body = '';
+  for (let n = 1; n <= count; n++) {
+    const m = marks[n] ?? {};
+    const attrs = n === 1 ? '<attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>' : '';
+    body += `<measure number="${n}">${m.left ?? ''}${attrs}${m.before ?? ''}<note><pitch><step>${steps[(n - 1) % 7]}</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>${m.after ?? ''}${m.right ?? ''}</measure>`;
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list><part id="P1">${body}</part></score-partwise>`;
+}
+const words = (text: string, sound = '') => `<direction placement="above"><direction-type><words>${text}</words></direction-type>${sound}</direction>`;
+const SEGNO = '<direction placement="above"><direction-type><segno/></direction-type><sound segno="s"/></direction>';
+const CODA = '<direction placement="above"><direction-type><coda/></direction-type><sound coda="c"/></direction>';
+
+describe('play order', () => {
+  const measuresPlayed = (text: string) => {
+    const s = scheduleOf(text);
+    const doc = new MeiDoc(text);
+    const n = new Map(doc.measures().map((m) => [idOf(m), m.getAttribute('n')]));
+    return s.measures.map((m) => Number(n.get(m.base)));
+  };
+  const view = (text: string) => viewCopy(new MeiDoc(text), { showHidden: false, lyrics: true });
+
+  it('plays repeats and endings like before', () => {
+    expect(playOrder(new MeiDoc(mei))).toEqual([0, 1, 2, 0, 1, 3, 4, 5, 6, 7]);
+    expect(measuresPlayed(view(mei))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 7, 8]);
+  });
+
+  it('follows D.S. al Coda', () => {
+    const x = jumpScore(8, { 2: { before: SEGNO }, 3: { after: words('To Coda', '<sound tocoda="c"/>') }, 5: { after: words('D.S. al Coda', '<sound dalsegno="s"/>') }, 6: { before: CODA } });
+    const m = v.convert({ text: x });
+    expect(measuresPlayed(view(m))).toEqual([1, 2, 3, 4, 5, 2, 3, 6, 7, 8]);
+  });
+
+  it('follows D.C. al Fine, written as plain words', () => {
+    const x = jumpScore(6, { 3: { after: words('Fine') }, 6: { after: words('D.C. al Fine') } });
+    const m = v.convert({ text: x });
+    expect(measuresPlayed(view(m))).toEqual([1, 2, 3, 4, 5, 6, 1, 2, 3]);
+  });
+
+  it('takes the last ending and skips repeats after D.S.', () => {
+    const x = jumpScore(7, {
+      1: { left: '<barline location="left"><repeat direction="forward"/></barline>' },
+      2: { before: SEGNO },
+      3: { left: '<barline location="left"><ending number="1" type="start"/></barline>', right: '<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>' },
+      4: { left: '<barline location="left"><ending number="2" type="start"/></barline>', right: '<barline location="right"><ending number="2" type="discontinue"/></barline>' },
+      6: { after: words('D.S.', '<sound dalsegno="s"/>') },
+    });
+    const m = v.convert({ text: x });
+    expect(measuresPlayed(view(m))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 2, 4, 5, 6, 7]);
+  });
+
+  it('plays a repeat added in the editor', () => {
+    const doc = new MeiDoc(mei);
+    const ms = doc.measures();
+    toggleRepeat(doc, idOf(ms[4])!, 'start');
+    toggleRepeat(doc, idOf(ms[5])!, 'end');
+    expect(measuresPlayed(view(doc.toString()))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 5, 6, 7, 8]);
+  });
+
+  it('follows jump marks added in the editor, and draws them', () => {
+    const doc = new MeiDoc(mei);
+    const ms = doc.measures();
+    toggleJump(doc, idOf(ms[4])!, 'segno');
+    toggleJump(doc, idOf(ms[5])!, 'tocoda');
+    toggleJump(doc, idOf(ms[6])!, 'ds');
+    toggleJump(doc, idOf(ms[7])!, 'coda');
+    expect(doc.toString()).toContain('D.S. al Coda');
+    expect(measuresPlayed(view(doc.toString()))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 7, 5, 6, 8]);
+    v.load({ mei: view(doc.toString()), options: PAGE, transpose: '', withPitches: false, returnMei: false });
+    const svg = v.page({ n: 1 });
+    expect(svg).toContain('repeatMark');
+    // The same button again takes it away.
+    toggleJump(doc, idOf(ms[6])!, 'ds');
+    expect(measuresPlayed(view(doc.toString()))).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 7, 8]);
+  });
+
+  it('keeps every measure on the page once', () => {
+    const doc = new MeiDoc(mei);
+    withExpansion(doc);
+    expect(doc.measures().length).toBe(8);
+    expect(doc.all('expansion').length).toBe(1);
   });
 });

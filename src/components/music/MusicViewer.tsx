@@ -73,6 +73,7 @@ const MARK_INFO: Record<string, [string, string]> = {
   dir: ['文字記號', '只是給彈的人看的說明，播放不受影響。'],
   fermata: ['延長記號', '播放時這個音（和同時響的音）拉長約兩倍。'],
   pedal: ['踏板 Ped. 與放開 ✱', '播放時從 Ped. 開始延音，到 ✱ 放開。'],
+  jump: ['跳記號（Segno、D.S.、D.C.、Coda、Fine）', '播放照記號跳：D.S. 回到 Segno，D.C. 回到開頭；跳回去之後遇到 To Coda 會跳到 Coda，遇到 Fine 就結束。跳回去的那一次不再反覆，結尾直接走最後一個。'],
   lyrics: ['歌詞', '上方「歌詞」可以開關。辨識出的日文歌詞常常要手動修正：編輯音符 › 歌詞。'],
   name: ['音名', '照目前的調（含移調）自動標出。上方「音名」可以換成 Do Re、C D E 或關閉。'],
 };
@@ -85,6 +86,8 @@ function markKind(el: Element): string | null {
   if (c.contains('fermata')) return 'fermata';
   if (c.contains('pedal')) return 'pedal';
   if (c.contains('ending')) return 'repeat';
+  if (c.contains('repeatMark')) return 'jump';
+  if (c.contains('dir') && /^\s*(to\s*coda|d\.?\s*[sc]\.?(\s|$|al)|dal\s*segno|da\s*capo|fine\s*$|coda\s*$)/i.test(text.replace(/\u200b/g, ''))) return 'jump';
   if (c.contains('verse')) return c.contains('elma-name') ? 'name' : 'lyrics';
   if (c.contains('dir') || c.contains('tempo')) {
     if (/rit|rall|allarg/i.test(text)) return 'rit';
