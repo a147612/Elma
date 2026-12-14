@@ -1,3 +1,4 @@
+import { jumpOf, type Jump } from './unfold';
 import { alterAccid, closest, hasType, HIDDEN, idOf, keyAlter, MeiDoc, setType, snapshot, stepIndex, STEPS, type Snapshot } from './mei';
 
 // Note edits for fixing recognition mistakes and making simpler versions.
@@ -379,6 +380,40 @@ export function toggleRepeat(doc: MeiDoc, measureId: string, side: 'start' | 'en
   });
 }
 
+/**
+ * 跳記號 in this measure: 𝄋 segno and 𝄌 Coda where the measure starts; To Coda,
+ * D.S., D.C. and Fine where it ends. The same mark again takes it away.
+ * Playback follows them (see unfold.ts).
+ */
+export function toggleJump(doc: MeiDoc, measureId: string, kind: Jump): EditResult {
+  const m = need(doc, measureId);
+  const existing = Array.from(m.children).filter((c) => jumpOf(c) === kind);
+  const names: Record<Jump, string> = { segno: 'segno', coda: 'Coda', tocoda: 'To Coda', ds: 'D.S.', dc: 'D.C.', fine: 'Fine' };
+  if (existing.length)
+    return new Editor(doc).run(`拿掉 ${names[kind]}`, [m], () => {
+      for (const c of existing) m.removeChild(c);
+      return null;
+    });
+  const { count } = doc.meterAt(m);
+  const end = String(count + 1);
+  const has = (j: Jump) => doc.measures().some((x) => Array.from(x.children).some((c) => jumpOf(c) === j));
+  return new Editor(doc).run(`加 ${names[kind]}`, [m], () => {
+    let el: Element;
+    if (kind === 'segno' || kind === 'coda') {
+      el = doc.create('repeatMark', { func: kind, staff: '1', tstamp: '1', place: 'above' });
+    } else {
+      el = doc.create('dir', { type: { tocoda: 'tocoda', ds: 'dalsegno', dc: 'dacapo', fine: 'fine' }[kind], staff: '1', tstamp: end, place: 'above' });
+      const rend = doc.create('rend', { halign: 'right' });
+      const al = has('tocoda') ? ' al Coda' : has('fine') ? ' al Fine' : '';
+      rend.textContent = kind === 'tocoda' ? 'To Coda ' : kind === 'fine' ? 'Fine' : `${names[kind]}${al}`;
+      el.appendChild(rend);
+      if (kind === 'tocoda') el.appendChild(doc.create('symbol', { 'glyph.auth': 'smufl', 'glyph.name': 'coda' }));
+    }
+    m.appendChild(el);
+    return null;
+  });
+}
+
 // ---- lyrics ------------------------------------------------------------------------
 
 export function lyricOf(doc: MeiDoc, id: string, n: number): string {
@@ -543,13 +578,13 @@ export function describe(doc: MeiDoc, id: string, nameOf: (midi: number, pname: 
     return { title: where || '音符', detail: `${nameOf(doc.midi(el), el.getAttribute('pname') ?? 'c')}${dur ? `（${dur}）` : ''}${isHidden(el) ? ' · 已隱藏' : ''}` };
   }
   if (el.localName === 'rest') return { title: where || '休止符', detail: `休止符（${DUR[el.getAttribute('dur') ?? ''] ?? ''}）` };
-  const MARK: Record<string, string> = { dynam: '力度', hairpin: el.getAttribute('form') === 'dim' ? '漸弱' : '漸強', dir: '文字記號', tempo: '速度記號', fermata: '延長記號', pedal: '踏板' };
+  const MARK: Record<string, string> = { dynam: '力度', hairpin: el.getAttribute('form') === 'dim' ? '漸弱' : '漸強', dir: jumpOf(el) ? '跳記號' : '文字記號', tempo: '速度記號', fermata: '延長記號', pedal: '踏板', repeatMark: '跳記號' };
+  if (el.localName === 'repeatMark') return { title: where, detail: `跳記號 ${jumpOf(el) === 'segno' ? 'Segno' : jumpOf(el) === 'coda' ? 'Coda' : (el.getAttribute('func') ?? '')}` };
   return { title: where, detail: `${MARK[el.localName] ?? el.localName}${el.textContent?.trim() ? ` ${el.textContent.trim()}` : ''}` };
 }
 
 export { keyAlter, controlsInMeasure, closest };
 
-/** The next note or chord in the same staff and voice (for typing lyrics). */
 /** The tie that starts on this note, if any (a <tie> element or the note's own @tie). */
 export function tieFrom(doc: MeiDoc, id: string): Element | null {
   return doc.all('tie').find((t) => t.getAttribute('startid') === `#${id}`) ?? null;
@@ -600,6 +635,7 @@ export function toggleTie(doc: MeiDoc, id: string): EditResult {
   });
 }
 
+/** The next note or chord in the same staff and voice (for typing lyrics). */
 export function nextEvent(doc: MeiDoc, id: string, dir: 1 | -1 = 1): string | null {
   const el = doc.el(id);
   if (!el) return null;

@@ -125,6 +125,8 @@ class Sheet:
             # Big symbols to blank out before OCR. Not small ones: Audiveris
             # also takes dakuten and kana strokes for dots and accents.
             blank = []
+            words = []  # (text, x, y, w, h): every word Audiveris read
+            markers = []  # (shape, x, y, w, h): segno, coda… (often not exported)
             heads = []  # (staff in part, x, y, w, h)
             marks = []  # (kind, shape, x, y, w, h): what may be misread text
             sig = sy.find('sig')
@@ -142,7 +144,12 @@ class Sheet:
                         heads.append((staff_no[it.get('staff')],) + box)
                     elif it.tag in ('articulation', 'dynamics', 'caesura', 'breath-mark', 'ornament', 'fermata'):
                         marks.append((it.tag, it.get('shape') or '') + box)
-            self.systems.append({'stacks': stacks, 'parts': parts, 'blank': blank, 'heads': heads, 'marks': marks})
+                    elif it.tag == 'word' and it.get('value'):
+                        words.append((it.get('value'),) + box)
+                    elif it.tag == 'marker':
+                        markers.append((it.get('shape') or '',) + box)
+            self.systems.append({'stacks': stacks, 'parts': parts, 'blank': blank, 'heads': heads, 'marks': marks,
+                                 'words': words, 'markers': markers})
 
 
 def read_omr(path):
@@ -805,6 +812,299 @@ def drop_misread_marks(sy, first, measures, boxes, il):
     return n
 
 
+# ---- jumps: segno, coda, D.S., D.C., Fine -----------------------------------------------
+#
+# Audiveris 5.11 rarely exports them (here: a coda it saw but did not write,
+# a "D.S." it read as a loose word, a segno it missed). Without them the
+# piece plays straight through, so look for them ourselves: the 𝄋 and 𝄌
+# signs by their shape, the words by OCR or Audiveris' own reading.
+
+JUMP_WORDS = [
+    (re.compile(r'^\s*to\s*coda', re.I), 'tocoda'),
+    (re.compile(r'^\s*to\s*[Φ⊕Ф]?\s*$', re.I), 'to'),
+    (re.compile(r'^\s*(D\.\s*S\.?|DS\.|Dal\s*Segno)', re.I), 'ds'),
+    (re.compile(r'^\s*(D\.\s*C\.?|DC\.|Da\s*Capo)', re.I), 'dc'),
+    (re.compile(r'^\s*Fine\.?\s*$', re.I), 'fine'),
+    (re.compile(r'^\s*[Φ⊕Ф]?\s*Coda\s*$', re.I), 'coda-word'),
+]
+
+
+def jump_word(text):
+    t = text.strip()
+    for rx, kind in JUMP_WORDS:
+        if rx.search(t):
+            if kind in ('ds', 'dc'):
+                al = 'coda' if re.search(r'coda', t, re.I) else 'fine' if re.search(r'fine', t, re.I) else None
+                return kind, al
+            return kind, None
+    return None, None
+
+
+def holes(comp):
+    """Sizes of the background areas a blob encloses (4-connected)."""
+    h, w = comp.shape
+    bg = np.ones((h + 2, w + 2), bool)
+    bg[1:-1, 1:-1] = ~comp
+    lab = np.zeros(bg.shape, np.int32)
+    out = []
+    n = 0
+    for y0, x0 in zip(*np.nonzero(bg)):
+        if lab[y0, x0]:
+            continue
+        n += 1
+        lab[y0, x0] = n
+        stack = [(y0, x0)]
+        size = 0
+        edge = False
+        while stack:
+            y, x = stack.pop()
+            size += 1
+            if y in (0, h + 1) or x in (0, w + 1):
+                edge = True
+            for yy, xx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= yy < h + 2 and 0 <= xx < w + 2 and bg[yy, xx] and not lab[yy, xx]:
+                    lab[yy, xx] = n
+                    stack.append((yy, xx))
+        if not edge:
+            out.append(size)
+    return out
+
+
+def jump_signs(sheet, sy):
+    """𝄋 and 𝄌 above the top staff: [(kind, x, y, w, h)] in page pixels."""
+    il = sheet.il
+    staff = sy['parts'][0][0]
+    x0, x1 = max(0, staff['left'] - 3 * il), staff['right']
+    y0, y1 = max(0, staff['top'] - 9 * il), staff['top'] - il // 3
+    if y1 - y0 < il * 2:
+        return []
+    a = np.array(sheet.image.crop((x0, y0, x1, y1))) < 128
+    lab, boxes = label(a)
+    heads = [(hx - x0, hy - y0, hw, hh) for (_, hx, hy, hw, hh) in sy['heads']]
+
+    def on_head(x, y, w, h):
+        return any(x < hx + hw and hx < x + w and y < hy + hh and hy < y + h for (hx, hy, hw, hh) in heads)
+
+    out = []
+    for k, (x, y, w, h) in enumerate(boxes, 1):
+        if not (1.5 * il <= h <= 3.6 * il and 0.9 * il <= w <= 3.6 * il) or on_head(x, y, w, h):
+            continue
+        comp = lab[y:y + h, x:x + w] == k
+        hs = [z for z in holes(comp) if z >= 0.02 * il * il]
+        if len(hs) >= 4 and 0.7 <= w / h <= 1.35 and max(hs) <= 4 * min(hs):
+            # A circle crossed by two lines: four closed quarters.
+            out.append(('coda', x0 + x, y0 + y, w, h))
+            continue
+        if len(hs) <= 2 and 0.5 <= w / h <= 1.0:
+            # An S crossed by a slash, a dot on each side.
+            cx, cy = x + w / 2, y + h / 2
+            dots = [(bx, by, bw, bh) for (bx, by, bw, bh) in boxes
+                    if 0.15 * il <= bw <= 0.7 * il and 0.15 * il <= bh <= 0.7 * il and 0.5 <= bw / bh <= 2
+                    and y <= by + bh / 2 <= y + h and x - 0.8 * il <= bx + bw and bx <= x + w + 0.8 * il]
+            left = [d for d in dots if d[0] + d[2] / 2 < cx - w * 0.15]
+            right = [d for d in dots if d[0] + d[2] / 2 > cx + w * 0.15]
+            if len(left) == 1 and len(right) == 1 and abs((left[0][1] + left[0][3] / 2) - cy) < h * 0.4 and abs((right[0][1] + right[0][3] / 2) - cy) < h * 0.4:
+                out.append(('segno', x0 + x, y0 + y, w, h))
+    return out
+
+
+def measure_at(sy, first, x, il, where):
+    """Index of the measure a mark at page x belongs to. A mark that belongs at
+    the start of a measure (𝄋, 𝄌) sits over the bar line before it, one that
+    belongs at the end (To Coda, D.S.) can reach just past the bar line after."""
+    stacks = sy['stacks']
+    for k, st in enumerate(stacks):
+        if x < st['right']:
+            if where == 'start' and k + 1 < len(stacks) and st['right'] - x < il * 1.5:
+                return first + k + 1
+            if where == 'end' and k > 0 and x - st['left'] < il:
+                return first + k - 1
+            return first + k
+    return first + len(stacks) - 1
+
+
+def find_jumps(systems, texts):
+    """{'segno': mi, 'coda': mi, 'tocoda': mi, 'ds': (mi, al), 'dc': (mi, al), 'fine': mi} from signs and words.
+
+    texts: [(sheet, system, first, text, x, y, w, h)] read by our OCR.
+    """
+    signs = []  # (order, kind, mi, sheet, x, y, w, h)
+    words = []  # (order, kind, al, mi, sheet, x, y, w, h)
+    for order, (sh, sy, first) in enumerate(systems):
+        il = sh.il
+        found = jump_signs(sh, sy)
+        for (shape, x, y, w, h) in sy['markers']:
+            kind = {'CODA': 'coda', 'SEGNO': 'segno'}.get(shape)
+            if kind and not any(abs(x - fx) < il and abs(y - fy) < il for (_, fx, fy, _, _) in found):
+                found.append((kind, x, y, w, h))
+        for (kind, x, y, w, h) in found:
+            signs.append((order, kind, measure_at(sy, first, x + w / 2, il, 'start'), sh, x, y, w, h))
+        seen = []
+        for (text, x, y, w, h) in sy['words']:
+            kind, al = jump_word(text)
+            if kind:
+                seen.append((x, y))
+                words.append((order, kind, al, measure_at(sy, first, x + w / 2, il, 'start' if kind == 'coda-word' else 'end'), sh, x, y, w, h))
+    for (sh, sy, first, text, x, y, w, h) in texts:
+        kind, al = jump_word(text)
+        if kind and not any(o_sh is sh and abs(x - wx) < sh.il * 2 and abs(y - wy) < sh.il for (_, _, _, _, o_sh, wx, wy, _, _) in words):
+            words.append((systems.index((sh, sy, first)), kind, al, measure_at(sy, first, x + w / 2, sh.il, 'start' if kind == 'coda-word' else 'end'), sh, x, y, w, h))
+
+    def near(sign, word, side):
+        _, _, _, ssh, sx, sy_, sw, sh_ = sign
+        _, _, _, _, wsh, wx, wy, ww, wh = word
+        if ssh is not wsh or abs((sy_ + sh_ / 2) - (wy + wh / 2)) > ssh.il * 2:
+            return False
+        gap = (sx - (wx + ww)) if side == 'left' else (wx - (sx + sw))
+        return -ssh.il <= gap <= ssh.il * 3
+
+    out = {}
+    codas = [s for s in signs if s[1] == 'coda']
+    to_codas = []
+    targets = []
+    for c in codas:
+        if any(w[1] in ('to', 'tocoda') and near(c, w, 'left') for w in words):
+            to_codas.append(c)
+        elif any(w[1] == 'coda-word' and near(c, w, 'right') for w in words):
+            targets.append(c)
+    rest = [c for c in codas if c not in to_codas and c not in targets]
+    rest.sort(key=lambda c: (c[0], c[4]))
+    if not to_codas and len(rest) >= 2:
+        to_codas.append(rest.pop(0))
+    if not targets and rest:
+        targets.append(rest.pop())
+    for w in words:
+        if w[1] == 'tocoda' and not to_codas:
+            to_codas.append(w)
+        if w[1] == 'coda-word' and not targets:
+            targets.append(w)
+    segnos = [s for s in signs if s[1] == 'segno']
+    ds = [w for w in words if w[1] == 'ds']
+    dc = [w for w in words if w[1] == 'dc']
+    fine = [w for w in words if w[1] == 'fine']
+    if segnos and ds:
+        out['segno'] = segnos[0][2]
+        out['ds'] = (ds[0][3], ds[0][2])
+    elif dc:
+        out['dc'] = (dc[0][3], dc[0][2])
+    if 'ds' in out or 'dc' in out:
+        jump_at = (out.get('ds') or out.get('dc'))[0]
+        if to_codas and targets:
+            tc = min(to_codas, key=lambda c: (c[0], c[4]))
+            tc_mi = tc[2] if len(tc) == 8 else tc[3]
+            tg = [t for t in targets if (t[2] if len(t) == 8 else t[3]) > tc_mi]
+            if tg:
+                out['tocoda'] = tc_mi
+                out['coda'] = tg[0][2] if len(tg[0]) == 8 else tg[0][3]
+        if fine and 'tocoda' not in out:
+            out['fine'] = fine[0][3]
+    return out
+
+
+def write_jumps(measures, jumps):
+    """MusicXML directions with <sound> jumps, the way notation programs write them."""
+    def direction(kids, sound):
+        d = ET.Element('direction', {'placement': 'above'})
+        for k in kids:
+            dt = ET.SubElement(d, 'direction-type')
+            dt.append(k)
+        ET.SubElement(d, 'staff').text = '1'
+        ET.SubElement(d, 'sound', sound)
+        return d
+
+    def words(text):
+        w = ET.Element('words')
+        w.text = text
+        return w
+
+    def at_start(m, d):
+        kids = list(m.el)
+        i = next((k for k, c in enumerate(kids) if c.tag in ('note', 'harmony', 'direction', 'backup', 'forward')), len(kids))
+        m.el.insert(i, d)
+
+    def at_end(m, d):
+        kids = list(m.el)
+        i = next((k for k, c in enumerate(kids) if c.tag == 'barline' and c.get('location') == 'right'), len(kids))
+        m.el.insert(i, d)
+
+    # What Audiveris left as loose words ("D.S.") goes; ours replace it.
+    for m in measures:
+        for d in list(m.el.findall('direction')):
+            text = ''.join(w.text or '' for w in d.iter('words'))
+            if text and jump_word(text)[0]:
+                m.el.remove(d)
+    al = 'coda' if 'tocoda' in jumps else 'fine' if 'fine' in jumps else None
+    suffix = {'coda': ' al Coda', 'fine': ' al Fine', None: ''}[al]
+    if 'segno' in jumps:
+        at_start(measures[jumps['segno']], direction([ET.Element('segno')], {'segno': 'segno'}))
+    if 'coda' in jumps:
+        at_start(measures[jumps['coda']], direction([ET.Element('coda')], {'coda': 'coda'}))
+    if 'tocoda' in jumps:
+        at_end(measures[jumps['tocoda']], direction([words('To Coda')], {'tocoda': 'coda'}))
+    if 'fine' in jumps:
+        at_end(measures[jumps['fine']], direction([words('Fine')], {'fine': 'yes'}))
+    if 'ds' in jumps:
+        at_end(measures[jumps['ds'][0]], direction([words('D.S.' + suffix)], {'dalsegno': 'segno'}))
+    if 'dc' in jumps:
+        at_end(measures[jumps['dc'][0]], direction([words('D.C.' + suffix)], {'dacapo': 'yes'}))
+    return {k: (v[0] if isinstance(v, tuple) else v) + 1 for k, v in jumps.items()}
+
+
+def join_endings(measures):
+    """A first ending whose bracket breaks across lines comes back as two:
+    "1." over its first measure only, then an unnumbered bracket with the
+    closing hook over its last one, which Audiveris also calls 1. Between them
+    no repeat sign and no other ending: make them one ending again (else the
+    second time through would play the measures in between)."""
+    def ending(m, side):
+        for b in m.el.findall('barline'):
+            if b.get('location', 'right') == side:
+                e = b.find('ending')
+                if e is not None:
+                    return b, e
+        return None, None
+
+    joined = []
+    i = 0
+    while i < len(measures):
+        _, e = ending(measures[i], 'left')
+        if e is None or e.get('type') != 'start':
+            i += 1
+            continue
+        rb, re_ = ending(measures[i], 'right')
+        if re_ is not None and re_.get('type') == 'stop':
+            i += 1
+            continue
+        num = e.get('number')
+        j = i + 1
+        ok = False
+        while j < len(measures):
+            m = measures[j]
+            if any(b.find('repeat') is not None for b in m.el.findall('barline')) and ending(m, 'left')[1] is None:
+                break
+            le = ending(m, 'left')[1]
+            if le is not None:
+                ok = le.get('type') == 'start' and le.get('number') == num
+                break
+            j += 1
+        if ok:
+            # Drop the break after the first part and the restart of the second.
+            if re_ is not None:
+                rb.remove(re_)
+            lb, le = ending(measures[j], 'left')
+            lb.remove(le)
+            for b in (rb, lb):
+                if b is not None and len(b) == 1 and b.find('bar-style') is not None and b.find('bar-style').text == 'regular':
+                    for m in (measures[i], measures[j]):
+                        if b in list(m.el):
+                            m.el.remove(b)
+            joined.append((i + 1, j + 1))
+            i = j + 1
+        else:
+            i += 1
+    return joined
+
+
 def fix(mxl_path, omr_path, out_path, debug=None):
     sheets = read_omr(omr_path)
     zin = zipfile.ZipFile(mxl_path)
@@ -844,6 +1144,7 @@ def fix(mxl_path, omr_path, out_path, debug=None):
     tempos = []  # (measure idx, quarter notes per minute)
     chords = []  # (measure idx, onset, chord)
     chord_boxes = {}
+    texts = []  # (sheet, system, first, text, x, y, w, h): every bit of text read above the staves
     for (sh, sy, first) in systems:
         if sh.image is None or not sy['parts'] or not sy['stacks']:
             continue
@@ -875,6 +1176,7 @@ def fix(mxl_path, omr_path, out_path, debug=None):
         tb = (max(0, left - il * 2), max(0, top - il * 10), left + il * 25, top - int(il * 1.6))
         timg, tbase = clean_band(sh, sy, tb, blank=False)
         for (bx, by, bw, bh, text, conf) in read_boxes(timg, il):
+            texts.append((sh, sy, first, text, tbase[0] + bx, tbase[1] + by, bw, bh))
             mm = re.search(r'[=＝]\s*(\d{2,3})\b', text)
             if mm and 30 <= int(mm.group(1)) <= 260 and conf >= 10:
                 tempos.append((first, int(mm.group(1))))
@@ -888,6 +1190,7 @@ def fix(mxl_path, omr_path, out_path, debug=None):
         if debug:
             img.save(os.path.join(debug, f'chd-p{sh.n}-y{y0}.png'))
         for (bx, by, bw, bh, text, conf) in read_boxes(img, il):
+            texts.append((sh, sy, first, text, base[0] + bx, base[1] + by, bw, bh))
             c = parse_chord(text)
             if not c and len(text) > 1 and text[0] in 'abcdefg':
                 c = parse_chord(text[0].upper() + text[1:])  # "eb" → E♭
@@ -1015,6 +1318,20 @@ def fix(mxl_path, omr_path, out_path, debug=None):
         m.el.insert(first_note, d)
         n_tempo += 1
 
+    # A first ending broken across lines.
+    endings = join_endings(measures)
+    if endings:
+        print(f'fixup: endings joined {endings}', flush=True)
+
+    # Jumps: segno, To Coda, D.S. …
+    jumps = {}
+    try:
+        found = find_jumps(systems, texts)
+        if found:
+            jumps = write_jumps(measures, found)
+    except Exception as e:  # a missed jump only costs the play order
+        print(f'fixup: jumps skipped ({e})', flush=True)
+
     # Leftover metronome text ("‥ー65") next to a real tempo mark.
     for m in measures:
         for d in list(m.el.findall('direction')):
@@ -1067,9 +1384,9 @@ def fix(mxl_path, omr_path, out_path, debug=None):
             zout.writestr(n, zin.read(n))
     zout.close()
     print(f'fixup: {n_lyrics} lyric syllables in {n_verses} verse(s), {n_chords} chord names, '
-          f'{n_marks} misread marks dropped, dots added in measures {dots}, still off: {suspect}', flush=True)
+          f'{n_marks} misread marks dropped, dots added in measures {dots}, jumps {jumps}, still off: {suspect}', flush=True)
     return {'lyrics': n_lyrics, 'verses': n_verses, 'chords': n_chords, 'marks': n_marks, 'dots': dots,
-            'tempo': tempos[0][1] if tempos else None, 'suspect': suspect}
+            'tempo': tempos[0][1] if tempos else None, 'jumps': jumps, 'suspect': suspect}
 
 
 if __name__ == '__main__':

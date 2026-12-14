@@ -3217,3 +3217,20 @@ button.beat-dot {
   flex: 1;
   line-height: 1.6;
 }
+
+/* 跳記號 row in the editor: a label line above the buttons. */
+.edit-row--jumps {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.edit-row--jumps::before {
+  content: '跳記號';
+  width: 100%;
+  font-size: 12px;
+  color: var(--sub);
+}
+.edit-btn--jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

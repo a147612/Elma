@@ -4,8 +4,8 @@ import type { MeasureBox } from '../../lib/music/anchor';
 // One engraved page (or one line, on a phone on its side): Verovio's SVG,
 // plus whatever is drawn on top of it.
 
-export const PICKABLE = 'g.note, g.rest, g.dynam, g.hairpin, g.dir, g.tempo, g.fermata, g.pedal';
-export const MARKS = 'g.dynam, g.hairpin, g.dir, g.tempo, g.fermata, g.pedal, g.ending, g.verse, g.barLine';
+export const PICKABLE = 'g.note, g.rest, g.dynam, g.hairpin, g.dir, g.tempo, g.fermata, g.pedal, g.repeatMark';
+export const MARKS = 'g.dynam, g.hairpin, g.dir, g.tempo, g.fermata, g.pedal, g.ending, g.verse, g.barLine, g.repeatMark';
 
 type Props = {
   n: number;

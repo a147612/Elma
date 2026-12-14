@@ -79,7 +79,7 @@ function alterAccid(alter: number): string {
   return alter === 1 ? 's' : alter === -1 ? 'f' : alter === 2 ? 'x' : alter === -2 ? 'ff' : 'n';
 }
 
-const CONTROL_TAGS = new Set(['dynam', 'hairpin', 'dir', 'tempo', 'fermata', 'pedal', 'tie', 'slur', 'trill', 'mordent', 'turn', 'arpeg', 'fing', 'octave', 'breath', 'harm', 'phrase', 'reh', 'gliss', 'bend', 'lv']);
+const CONTROL_TAGS = new Set(['dynam', 'hairpin', 'dir', 'tempo', 'fermata', 'pedal', 'tie', 'slur', 'trill', 'mordent', 'turn', 'arpeg', 'fing', 'octave', 'breath', 'harm', 'phrase', 'reh', 'gliss', 'bend', 'lv', 'repeatMark']);
 
 export type Meter = { count: number; unit: number };
 
