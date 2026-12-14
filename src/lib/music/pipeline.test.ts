@@ -4,11 +4,13 @@
 import createVerovioModule from 'verovio/wasm';
 import { VerovioToolkit } from 'verovio/esm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addControl, deleteNote, hideOthers, isHidden, keepOnly, restToNote, setAccidental, setDuration, setLyric, simplifyAll, stepPitch, toggleHidden } from './edit';
+import { addControl, deleteNote, fillLyrics, hideOthers, isHidden, keepOnly, lyricOf, restToNote, setAccidental, setDuration, setLyric, simplifyAll, splitLyrics, stepPitch, tieFrom, toggleHidden, toggleTie } from './edit';
+import { musicXmlText, tidyMusicXml } from './musicxml';
+import { zipSync, strToU8 } from 'fflate';
 import { idOf, MeiDoc, restore } from './mei';
 import { buildSchedule, factsOf, type Schedule } from './schedule';
 import { makeHandlers } from './verovioCore';
-import { addNoteNames, nameFor, viewCopy } from './view';
+import { addNoteNames, nameFor, viewCopy, widenCjk } from './view';
 import { fromPage, mergePage, toPage, type MeasureBox } from './anchor';
 import type { AnnotItem } from '../types';
 import xml from './__fixtures__/test.musicxml?raw';
@@ -195,6 +197,81 @@ describe('note editing', () => {
     const id = idOf(firstNote(doc))!;
     setLyric(doc, id, 1, 'ゆ');
     expect(doc.toString()).toContain('ゆ');
+  });
+
+  it('ties a note to the same pitch in the next measure, and playback holds it', () => {
+    const doc = new MeiDoc(mei);
+    const m7 = doc.measures()[6];
+    const c3 = doc.all('note').find((n) => doc.measureOf(n) === m7 && n.getAttribute('pname') === 'c' && n.getAttribute('oct') === '3')!;
+    const id = idOf(c3)!;
+    const before = scheduleOf(doc.toString()).notes.length;
+    const r = toggleTie(doc, id);
+    expect(tieFrom(doc, id)).not.toBeNull();
+    expect(scheduleOf(doc.toString()).notes.length).toBe(before - 1);
+    toggleTie(doc, id);
+    expect(tieFrom(doc, id)).toBeNull();
+    restore(doc, r.after);
+    expect(tieFrom(doc, id)).not.toBeNull();
+    // Different pitches cannot be tied.
+    expect(() => toggleTie(doc, idOf(firstNote(doc))!)).toThrow();
+  });
+
+  it('fills pasted lyrics one syllable per note', () => {
+    const doc = new MeiDoc(mei);
+    const id = idOf(firstNote(doc))!;
+    const r = fillLyrics(doc, id, 2, ['ら', 'りー', 'る']);
+    expect(lyricOf(doc, id, 2)).toBe('ら');
+    expect(lyricOf(doc, r.select!, 2)).toBe('る');
+    // Undo puts the old lyrics back.
+    restore(doc, r.before);
+    expect(lyricOf(doc, id, 2)).toBe('あ');
+  });
+});
+
+describe('pasted lyrics', () => {
+  it('splits Japanese into one syllable per note', () => {
+    expect(splitLyrics('きょうは　いい天気')).toEqual(['きょ', 'う', 'は', 'い', 'い', '天', '気']);
+    expect(splitLyrics('きっと')).toEqual(['きっ', 'と']);
+    expect(splitLyrics('きー っと')).toEqual(['き', 'ー', 'っ', 'と']);
+    expect(splitLyrics('シャボン玉')).toEqual(['シャ', 'ボ', 'ン', '玉']);
+  });
+  it('keeps Latin words whole and splits them at hyphens', () => {
+    expect(splitLyrics('Lo-ve me, tender')).toEqual(['Lo', 've', 'me', 'tender']);
+    expect(splitLyrics('Wow wow 夢')).toEqual(['Wow', 'wow', '夢']);
+  });
+});
+
+describe('MusicXML clean-up', () => {
+  // Eight beamed eighth-note chords, the beam repeated on every chord note
+  // (as Audiveris writes it): Verovio's import used to fold them into one.
+  const pairs = ['C4 E4', 'D4 F4', 'E4 G4', 'F4 A4', 'G4 B4', 'A4 C5', 'B4 D5', 'C5 E5'];
+  const notes = pairs
+    .map((pair, i) => {
+      const beam = i % 4 === 0 ? 'begin' : i % 4 === 3 ? 'end' : 'continue';
+      return pair
+        .split(' ')
+        .map((p, j) => `<note>${j ? '<chord/>' : ''}<pitch><step>${p[0]}</step><octave>${p[1]}</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><stem>up</stem><beam number="1">${beam}</beam></note>`)
+        .join('');
+    })
+    .join('');
+  const chords = `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>2</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>${notes}</measure></part></score-partwise>`;
+  const count = (text: string) => new MeiDoc(text).all('note').length;
+
+  it('keeps every note of beamed chords', () => {
+    const tidy = tidyMusicXml(chords);
+    expect(tidy.match(/<beam /g)?.length).toBe(8);
+    expect(count(v.convert({ text: tidy }))).toBe(16);
+  });
+  it('reads .mxl files and tidies them', () => {
+    const container = '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>';
+    const zip = zipSync({ 'META-INF/container.xml': strToU8(container), 'score.xml': strToU8(chords) });
+    const text = musicXmlText(zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer);
+    expect(count(v.convert({ text }))).toBe(16);
+  });
+  it('gives Japanese lyrics room without changing what is shown', () => {
+    const w = widenCjk('<syl>ドレ</syl><syl>la</syl>');
+    expect(w).toBe('<syl>ド\u200bレ\u200b</syl><syl>la</syl>');
+    expect(widenCjk(w)).toBe(w);
   });
 });
 

@@ -112,3 +112,16 @@ export function nameFor(pname: string, oct: number, midi: number, style: NoteNam
   if (alt === -2) return noteName(step, 0, style) + '𝄫';
   return noteName(step, alt, style);
 }
+
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]/g;
+const ZWSP = /\u200b/g;
+
+/**
+ * Verovio sizes text with Latin font metrics and takes a kana or kanji for
+ * about half its real width, so Japanese lyrics and note names (ドレミ) run
+ * into each other. A zero-width space after each one makes up the difference:
+ * Verovio counts it, the screen shows nothing. Only for drawing, never stored.
+ */
+export function widenCjk(mei: string): string {
+  return mei.replace(/(<syl\b[^>]*>)([^<]*)(<\/syl>)/g, (_, open: string, text: string, close: string) => open + text.replace(ZWSP, '').replace(CJK, (c) => c + '\u200b') + close);
+}

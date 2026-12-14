@@ -4,7 +4,7 @@ import { MeiDoc } from '../../lib/music/mei';
 import { player } from '../../lib/music/player';
 import { buildSchedule, factsOf, type Facts, type Schedule } from '../../lib/music/schedule';
 import { verovio } from '../../lib/music/verovio';
-import { addNoteNames, viewCopy } from '../../lib/music/view';
+import { addNoteNames, viewCopy, widenCjk } from '../../lib/music/view';
 import type { NoteNames } from '../../lib/settings';
 import type { Hands } from '../../lib/types';
 
@@ -134,9 +134,9 @@ export function useEngraving(p: EngraveParams): Engraving {
             const r1 = await verovio.load(view, layoutOpts, tr, { withPitches: true, returnMei: true });
             if (stale()) return;
             text = addNoteNames(r1.mei!, r1.pitches ?? {}, p.names);
-            pages = (await verovio.load(text, layoutOpts, '')).pages;
+            pages = (await verovio.load(widenCjk(text), layoutOpts, '')).pages;
           } else {
-            pages = (await verovio.load(view, layoutOpts, tr)).pages;
+            pages = (await verovio.load(widenCjk(view), layoutOpts, tr)).pages;
           }
           if (stale()) return;
           loadedDocKey.current = docKey;

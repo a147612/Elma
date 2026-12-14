@@ -30,7 +30,7 @@
 
 ## 第三階段包含
 
-- **樂譜辨識（OMR）**：PDF 或照片琴譜可以轉成「可播放的樂譜」。辨識用 [Audiveris](https://github.com/Audiveris/audiveris)（開源，AGPL-3.0，原封不動地當成獨立程式執行），跑在這個 repo 的 GitHub Actions（[`.github/workflows/omr.yml`](.github/workflows/omr.yml)），免費、不用另外開帳號。一頁譜大約 20 秒，加上排隊和準備，通常 1–3 分鐘。辨識不出來的譜維持圖片模式，看譜、標註、節拍器照常用。
+- **樂譜辨識（OMR）**：PDF 或照片琴譜可以轉成「可播放的樂譜」。辨識用 [Audiveris](https://github.com/Audiveris/audiveris)（開源，AGPL-3.0，原封不動地當成獨立程式執行），跑在這個 repo 的 GitHub Actions（[`.github/workflows/omr.yml`](.github/workflows/omr.yml)），免費、不用另外開帳號。一頁譜大約 20 秒，加上排隊和準備，通常 2–4 分鐘。Audiveris 辨識完，[`scripts/omr/fixup.py`](scripts/omr/fixup.py) 會對照原譜圖片再修一輪：用 Tesseract 重讀和弦名稱（英文）、日文歌詞（每段一音一字）和速度，補回漏掉的附點，拿掉被誤認成記號的歌詞筆畫。辨識不出來的譜維持圖片模式，看譜、標註、節拍器照常用。已經轉好的譜可以在「琴譜資訊」重新辨識。
 - **直接匯入 MusicXML**（`.musicxml`、`.mxl`、`.xml`）：MuseScore 等軟體匯出的檔案最準，不用辨識。
 - **可播放的樂譜**：用 [Verovio](https://www.verovio.org)（LGPL-3.0）在手機、平板、電腦上各自重新排版。
   - 播放（平台鋼琴音色）：照反覆記號與 1.、2. 結尾的順序、力度（pp–ff、漸強漸弱）、rit.／a tempo、延長記號、踏板、跳音、重音；正在響的音會亮起來，翻頁跟著走；長按小節從那裡開始播。
@@ -39,7 +39,7 @@
   - 手機橫放：一行 4 小節、兩行一起看，或「放大一行」；播放時自動捲動。
   - 點譜上的記號（力度、rit.、反覆、踏板…）會說明播放怎麼處理它。
   - 標註（手寫、指法、文字…）跟著小節走，換手機、平板或移調重新排版也不會跑掉。
-- **編輯音符**：修正辨識錯誤（音高、升降記號、時值、刪除、新增和音）、隱藏／顯示和弦裡的音、只留最高音或最低音、力度與漸強漸弱、rit.、a tempo、延長記號、踏板、反覆記號、歌詞。可以復原，也能一鍵還原成辨識時的樣子。
+- **編輯音符**：修正辨識錯誤（音高、升降記號、時值、刪除、新增和音）、隱藏／顯示和弦裡的音、只留最高音或最低音、力度與漸強漸弱、rit.、a tempo、延長記號、踏板、反覆記號、連結線、歌詞（可以貼上一整段，自動一音一字填進去）。可以復原，也能一鍵還原成辨識時的樣子。
 - **簡單版（自動）**：可播放的樂譜一鍵隱藏全部和音，只留旋律與低音，另存成簡單版。
 
 ### 樂譜辨識的一次性設定
@@ -52,7 +52,7 @@
 
 - 鋼琴音色：[Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) V3，Alexander Holm 錄製，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)（取 30 個音，經 [Tone.js audio](https://github.com/Tonejs/audio) 轉成 mp3），放在 `public/samples/piano/`。
 - 樂譜排版與播放時間：Verovio（LGPL-3.0），以 npm 套件 `verovio` 載入、在 Web Worker 執行。
-- 樂譜辨識：Audiveris 5.11.0（AGPL-3.0）與 Tesseract 語言資料（Apache-2.0），只在 GitHub Actions 上下載執行，不包含在 App 裡。
+- 樂譜辨識：Audiveris 5.11.0（AGPL-3.0）、Tesseract（Apache-2.0）與 Tesseract 語言資料（Apache-2.0），只在 GitHub Actions 上下載執行，不包含在 App 裡。
 
 之後的階段：跟彈翻頁、練習模式、MIDI（第四階段）。
 

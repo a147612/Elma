@@ -14,6 +14,8 @@
   --bar: rgba(244, 239, 229, 0.94);
   --staff: #bdb4a3;
   --warm: #a3532f;
+  --note-name: #4f6f9c;
+  --lyric: #9a4b2a;
   --hl: rgba(236, 199, 96, 0.45);
   --chip: #ece4d4;
   --seg: #fffcf6;
@@ -55,6 +57,8 @@
   --bar: rgba(13, 20, 35, 0.94);
   --staff: #56627f;
   --warm: #e9a27a;
+  --note-name: #9db8e3;
+  --lyric: #e9b48f;
   --hl: rgba(227, 194, 122, 0.28);
   --chip: #1e2a47;
   --seg: #2b3858;
@@ -2657,6 +2661,8 @@ button.beat-dot {
   background: #fffdf8;
   color: #28262e;
   --staff: #bdb4a3;
+  --note-name: #4f6f9c;
+  --lyric: #9a4b2a;
 }
 .music-page__svg,
 .music-page__svg > svg {
@@ -2674,11 +2680,21 @@ button.beat-dot {
 .music-page__svg g.staff > path {
   color: var(--staff);
 }
+/* Note names and Japanese lyrics sit in the same rows under the staff, so they
+   must not look alike: names are smaller, sans-serif and blue; lyrics keep the
+   full size in a serif (明朝) face and warm brown. Verovio writes the size on
+   the inner tspan (405 = its default lyric size), CSS wins over that. */
 .music-page__svg g.verse.elma-name {
-  color: var(--sub);
+  color: var(--note-name);
+  font-family: var(--font-sans);
+}
+.music-page__svg g.verse.elma-name tspan[font-size] {
+  font-size: 320px;
+  font-weight: 500;
 }
 .music-page__svg g.verse:not(.elma-name) {
-  color: var(--warm);
+  color: var(--lyric);
+  font-family: var(--font-serif);
 }
 .music-page__svg g.elma-hidden {
   opacity: 0.25;
@@ -3024,6 +3040,8 @@ button.beat-dot {
 .seg--small button {
   height: 32px;
   font-size: 13px;
+  white-space: nowrap;
+  padding: 0 10px;
 }
 .lyric-input {
   width: 100%;
@@ -3095,4 +3113,107 @@ button.beat-dot {
 }
 .version-tag--busy {
   color: var(--sub);
+}
+
+/* ---- page jump (tap the page number in a viewer header) ---- */
+.viewer__pages {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.viewer__pages:hover,
+.viewer__pages:focus-visible {
+  background: var(--line);
+}
+.viewer__sub {
+  font-size: 12px;
+  color: var(--sub);
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.page-jump__label {
+  display: block;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.page-jump__measure {
+  margin-bottom: 14px;
+}
+.page-jump__row {
+  display: flex;
+  gap: 8px;
+}
+.page-jump__row input {
+  flex: 1;
+  min-width: 0;
+}
+.page-jump__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.page-jump__page {
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 19px;
+  cursor: pointer;
+}
+.page-jump__page.is-current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--card);
+}
+.lyric-paste {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.lyric-paste__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 琴譜資訊 as a sheet on the phone (the panel's content). */
+.info-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rerun {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.rerun .hint {
+  flex: 1;
+  line-height: 1.6;
 }

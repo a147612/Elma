@@ -113,6 +113,33 @@ def recognise_best(pdf, lang):
     return files, log, code, secs + secs2, False
 
 
+def post_fix(files):
+    """Second pass (fixup.py): lyrics between the staves and chord names,
+    read again with Tesseract. Any failure keeps Audiveris' own result."""
+    stats = []
+    for path in files:
+        omr = sorted(glob.glob(os.path.join(os.path.dirname(path), '*.omr')))
+        if not omr:
+            continue
+        out = path[:-4] + '.fixed.mxl'
+        try:
+            p = subprocess.run([sys.executable, os.path.join(HERE, 'fixup.py'), path, omr[0], out],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=6 * 60)
+            text = p.stdout.decode('utf-8', 'replace')
+            print(text[-4000:], flush=True)
+            m = re.search(r'^FIXUP (\{.*\})$', text, re.M)
+            if p.returncode == 0 and m and os.path.exists(out):
+                os.replace(out, path)
+                stats.append(json.loads(m.group(1)))
+        except Exception as e:  # noqa: BLE001
+            print(f'fixup failed: {type(e).__name__}: {e}', flush=True)
+    if not stats:
+        return None
+    if len(stats) == 1:
+        return stats[0]
+    return {k: sum(s.get(k, 0) for s in stats) for k in ('lyrics', 'verses', 'chords', 'marks')}
+
+
 def note_count(mxl_path):
     with zipfile.ZipFile(mxl_path) as z:
         xml = [n for n in z.namelist() if n.endswith('.xml') and not n.startswith('META-INF')]
@@ -129,10 +156,12 @@ def version():
         return None
 
 
-def build_result(files, log, code, secs, textless=False):
+def build_result(files, log, code, secs, textless=False, fixed=None):
     base = {'v': 1, 'secs': secs, 'audiveris': version(), 'log': log[-4000:]}
     if textless:
         base['textless'] = True
+    if fixed:
+        base['fixup'] = fixed
     if not files:
         reason = '沒有辨識出樂譜（可能不是五線譜，或解析度太低）。'
         if code != 0:
@@ -162,14 +191,17 @@ def main():
         try:
             pdf = os.path.join(WORK, 'score.pdf')
             fetch(inputs['src'], pdf)
-            result = build_result(*recognise_best(pdf, lang))
+            files, log, code, secs, textless = recognise_best(pdf, lang)
+            started = time.time()
+            fixed = post_fix(files)
+            result = build_result(files, log, code, secs + round(time.time() - started), textless, fixed)
         except Exception as e:  # noqa: BLE001
             result = {'v': 1, 'ok': False, 'error': f'{type(e).__name__}: {e}'[:500]}
         put_result(dst, result)
         print('ok' if result.get('ok') else f"failed: {result.get('error')}")
         return
     files, log, code, secs, textless = recognise_best(os.path.join(HERE, 'selftest.pdf'), 'eng+jpn')
-    result = build_result(files, log, code, secs, textless)
+    result = build_result(files, log, code, secs, textless, post_fix(files))
     summary = {k: v for k, v in result.items() if k not in ('mxl', 'log')}
     for path in files:
         notes, measures, lyrics = note_count(path)

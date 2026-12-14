@@ -85,6 +85,14 @@ jobs:
           echo "AUDIVERIS=$HOME/audiveris/root/opt/audiveris/bin/Audiveris" >> "$GITHUB_ENV"
           ls ~/audiveris/root/opt/audiveris/bin
 
+      - name: Install Tesseract
+        # For the second pass (fixup.py): lyrics printed between the two
+        # staves of a piano part, and chord names, which Audiveris misreads.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr python3-pil python3-numpy
+          tesseract --version | head -1
+
       - name: Recognise
         env:
           JAVA_TOOL_OPTIONS: -Djava.awt.headless=true

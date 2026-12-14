@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AnnotOverlay } from '../components/annot/AnnotOverlay';
 import { AnnotToolbar } from '../components/annot/AnnotToolbar';
@@ -39,6 +39,7 @@ import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
 import type { AnnotItem, AnnotLayer, Score } from '../lib/types';
+import { PageButton, PageJumpSheet } from '../components/viewer/PageJump';
 
 const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
@@ -239,7 +240,8 @@ function Viewer({ score }: { score: Score }) {
   // Keyboard and Bluetooth page-turner pedals (they send arrow / page keys).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || exporting || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      // A sheet (page jump, 辨識…) handles its own keys; Escape closes it, not the score.
+      if (editing || exporting || document.querySelector('.sheet-scrim') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
       if (annotating && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) annot.redo();
@@ -350,10 +352,9 @@ function Viewer({ score }: { score: Score }) {
     if (mode !== 'scroll') scrolledInitially.current = false;
   }, [mode, src, page, stage.w]);
 
-  const subtitle = useMemo(() => {
-    const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : `第 ${cur} / ${total} 頁`;
-    return [pageText, score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
-  }, [mode, left, cur, total, score.key, score.timeSig]);
+  const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : `第 ${cur} / ${total} 頁`;
+  const subRest = [score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
+  const [jumpOpen, setJumpOpen] = useState(false);
 
   const toggleFavorite = () => void updateScore(score.id, { favorite: !score.favorite });
   const showPanel = layout === 'wide' && panel && mode !== 'scroll';
@@ -418,9 +419,21 @@ function Viewer({ score }: { score: Score }) {
         </button>
         <div className="viewer__title">
           <h1 className="ellipsis">{score.title}</h1>
-          <span className="ellipsis">{layout === 'wide' ? [scoreMeta(score, ['composer', 'tempo']), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
+          <div className="viewer__sub">
+            {layout === 'wide' && scoreMeta(score, ['composer', 'tempo']) && <span className="ellipsis">{scoreMeta(score, ['composer', 'tempo'])} ·</span>}
+            {total > 1 ? <PageButton text={pageText} onClick={() => setJumpOpen(true)} /> : <span>{pageText}</span>}
+            {subRest && <span className="ellipsis">· {subRest}</span>}
+          </div>
         </div>
         {(layout === 'wide' || mode === 'scroll') && chips}
+        {jumpOpen && (
+          <PageJumpSheet
+            total={total}
+            current={cur}
+            onPick={(n) => (mode === 'scroll' ? scrollToPage(n) : setPage(n))}
+            onClose={() => setJumpOpen(false)}
+          />
+        )}
         <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={toggleFavorite} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
           <IconHeart filled={score.favorite} size={21} />
         </button>
