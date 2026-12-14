@@ -4,6 +4,7 @@ import { deleteScore, updateScore, type ScoreInput } from '../lib/repo';
 import type { Score } from '../lib/types';
 import { ScoreForm } from './ScoreForm';
 import { Sheet } from './Sheet';
+import { VersionsSection } from './VersionsSection';
 import { toast } from './Toast';
 
 function toInput(s: Score): ScoreInput {
@@ -60,6 +61,7 @@ export function EditScoreSheet({ score, onClose }: { score: Score; onClose: () =
       }
     >
       <ScoreForm value={value} onChange={setValue} />
+      <VersionsSection score={score} onNavigate={onClose} />
     </Sheet>
   );
 }

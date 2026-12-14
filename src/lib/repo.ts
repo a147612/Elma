@@ -1,5 +1,6 @@
+import { diffItems } from './annot/model';
 import { db, getMeta, setMeta } from './db';
-import type { Category, FileRef, FileRole, Progress, Score, Session, StoredFile } from './types';
+import type { AnnotItem, AnnotLayer, Category, FileRef, FileRole, PageAnnotations, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
 
 export function newId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -115,11 +116,13 @@ export async function deleteScore(id: string): Promise<void> {
   const s = await db.scores.get(id);
   if (!s) return;
   const fileIds = [...s.files.map((f) => f.id), ...(s.thumbId ? [s.thumbId] : [])];
-  await db.transaction('rw', [db.scores, db.files, db.progress, db.meta], async () => {
+  await db.transaction('rw', [db.scores, db.files, db.progress, db.meta, db.annotations], async () => {
     await db.scores.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
     await db.files.bulkDelete(fileIds);
     const p = await db.progress.get(id);
     if (p) await db.progress.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
+    const pages = await db.annotations.where('scoreId').equals(id).toArray();
+    for (const a of pages) await db.annotations.update(a.id, { deleted: 1, items: [], updatedAt: stamp(), dirty: 1 });
     await queueRemoteDelete(fileIds);
   });
   changed();
@@ -141,17 +144,73 @@ export async function markOpened(scoreId: string): Promise<Progress> {
 export async function savePage(scoreId: string, page: number): Promise<void> {
   const cur = await db.progress.get(scoreId);
   if (cur && cur.lastPage === page) return;
+  await updateProgress(scoreId, { lastPage: page });
+}
+
+/** Change per-score reading state, keeping everything else in the record. */
+export async function updateProgress(
+  scoreId: string,
+  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro'>>,
+): Promise<void> {
+  const cur = await db.progress.get(scoreId);
   const now = stamp();
   await db.progress.put({
+    ...cur,
     id: scoreId,
     lastOpenedAt: cur?.lastOpenedAt ?? now,
     openCount: cur?.openCount ?? 1,
-    lastPage: page,
+    lastPage: cur?.lastPage ?? 1,
+    ...patch,
     updatedAt: now,
     dirty: 1,
     deleted: 0,
   });
   changed();
+}
+
+export async function setHiddenLayers(scoreId: string, hidden: AnnotLayer[]): Promise<void> {
+  await updateProgress(scoreId, { hiddenLayers: hidden });
+}
+
+export async function setScoreMetro(scoreId: string, metro: ScoreMetro): Promise<void> {
+  await updateProgress(scoreId, { metro });
+}
+
+// ---- annotations -------------------------------------------------------------------
+
+export function annotId(scoreId: string, page: number): string {
+  return `${scoreId}:${page}`;
+}
+
+/** Replace what one page shows. Unchanged items keep their clocks so merges stay exact. */
+export async function savePageItems(scoreId: string, page: number, nextLive: AnnotItem[], h?: number): Promise<void> {
+  const id = annotId(scoreId, page);
+  await db.transaction('rw', db.annotations, async () => {
+    const cur = await db.annotations.get(id);
+    const now = stamp();
+    const items = diffItems(cur && !cur.deleted ? cur.items : [], nextLive, now);
+    const rec: PageAnnotations = {
+      id,
+      scoreId,
+      page,
+      h: h ?? cur?.h,
+      items,
+      updatedAt: now,
+      deleted: 0,
+      dirty: 1,
+    };
+    await db.annotations.put(rec);
+  });
+  changed();
+}
+
+/** Copy every page's annotations to another score (for a simplified version). */
+export async function copyAnnotations(fromScoreId: string, toScoreId: string): Promise<void> {
+  const pages = await db.annotations.where('scoreId').equals(fromScoreId).filter((a) => !a.deleted).toArray();
+  for (const p of pages) {
+    const live = p.items.filter((i) => !i.del).map((i) => ({ ...i, id: newId() }));
+    if (live.length) await savePageItems(toScoreId, p.page, live, p.h);
+  }
 }
 
 // ---- categories --------------------------------------------------------------

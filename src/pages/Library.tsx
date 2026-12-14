@@ -164,7 +164,10 @@ function SongRow({ s }: { s: Score }) {
           {s.title}
           {s.favorite && <IconHeart filled size={13} style={{ color: 'var(--warm)', marginLeft: 6, verticalAlign: -1 }} />}
         </span>
-        <span className="song-row__meta ellipsis">{scoreMeta(s) || `${s.pageCount} 頁`}</span>
+        <span className="song-row__meta ellipsis">
+          {s.versionOf && <span className="version-tag">簡單版</span>}
+          {scoreMeta(s) || `${s.pageCount} 頁`}
+        </span>
       </span>
       <span className="song-row__side">
         <StatusChip status={s.status} />
@@ -183,7 +186,10 @@ function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
         <StatusChip status={s.status} />
       </span>
       <span className="song-card__row">
-        <span className="ellipsis">{scoreMeta(s, ['composer', 'key']) || `${s.pageCount} 頁`}</span>
+        <span className="ellipsis">
+          {s.versionOf && <span className="version-tag">簡單版</span>}
+          {scoreMeta(s, ['composer', 'key']) || `${s.pageCount} 頁`}
+        </span>
         <Dots n={s.difficulty} />
       </span>
       {onEdit && (

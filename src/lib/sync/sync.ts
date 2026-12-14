@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import type { Session as AuthSession, User } from '@supabase/supabase-js';
 import { db, getMeta, setMeta, tableFor } from '../db';
-import { onLocalChange } from '../repo';
-import type { FileRef, RecordKind, StoredFile, SyncFields } from '../types';
+import { mergeItems, sameItems } from '../annot/model';
+import { onLocalChange, stamp } from '../repo';
+import type { FileRef, PageAnnotations, RecordKind, StoredFile, SyncFields } from '../types';
 import { BUCKET, cloudConfigured, supabase } from './supabase';
 
 // Local-first sync with Supabase.
@@ -29,7 +30,7 @@ export type SyncStatus = {
   error: string | null;
 };
 
-const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session'];
+const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session', 'annotation'];
 
 let status: SyncStatus = {
   state: cloudConfigured ? 'signedOut' : 'off',
@@ -80,6 +81,31 @@ export function fromRow(row: Pick<Row, 'id' | 'data' | 'updated_at' | 'deleted'>
 /** Apply a remote version only when it is strictly newer than ours. */
 export function remoteWins(local: Pick<SyncFields, 'updatedAt'> | undefined, remoteUpdatedAt: number): boolean {
   return !local || Number(remoteUpdatedAt) > local.updatedAt;
+}
+
+/**
+ * Two versions of a page's annotations: keep every item from both (newest
+ * version of each). Returns what to store, or null when the local copy
+ * already holds everything. A result that the server lacks stays dirty with
+ * a clock past the server's, so the next push carries the union.
+ */
+export function mergeAnnotations(local: PageAnnotations, remote: PageAnnotations, now: () => number): PageAnnotations | null {
+  const items = mergeItems(local.items, remote.items);
+  const h = Math.max(local.h ?? 0, remote.h ?? 0) || undefined;
+  const hasAllRemote = sameItems(items, remote.items);
+  const hasAllLocal = sameItems(items, local.items);
+  if (hasAllRemote) {
+    // The server copy is complete; take it unless ours is already the same.
+    if (hasAllLocal && local.updatedAt >= remote.updatedAt) return null;
+    return { ...remote, items: remote.items, h, dirty: 0 };
+  }
+  return {
+    ...remote,
+    items,
+    h,
+    updatedAt: Math.max(now(), remote.updatedAt + 1, local.updatedAt),
+    dirty: 1,
+  };
 }
 
 // ---- scheduling --------------------------------------------------------------
@@ -170,6 +196,11 @@ async function applyRemote(row: Row) {
     put(r: unknown): Promise<unknown>;
   };
   const local = await table.get(row.id);
+  if (row.kind === 'annotation' && local && !local.deleted && !row.deleted) {
+    const merged = mergeAnnotations(local as unknown as PageAnnotations, fromRow(row) as unknown as PageAnnotations, stamp);
+    if (merged) await table.put(merged);
+    return;
+  }
   if (!remoteWins(local, row.updated_at)) return;
   const rec = fromRow(row);
   await table.put(rec);

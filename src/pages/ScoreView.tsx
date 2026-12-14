@@ -1,7 +1,12 @@
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { AnnotOverlay } from '../components/annot/AnnotOverlay';
+import { AnnotToolbar } from '../components/annot/AnnotToolbar';
+import { LayerChips, useAnnotEditing, usePalette, useScoreAnnotations, useVisible } from '../components/annot/LayerChips';
 import { Dots, StatusChip } from '../components/Bits';
 import { EditScoreSheet } from '../components/EditScoreSheet';
+import { ExportSheet } from '../components/ExportSheet';
 import {
   IconBack,
   IconDownload,
@@ -9,22 +14,33 @@ import {
   IconForward,
   IconHeart,
   IconInfo,
+  IconMetronome,
   IconPage,
   IconPages,
+  IconPen,
+  IconShare,
   IconSidebar,
 } from '../components/Icons';
+import { MetronomePill } from '../components/metronome/MetronomePill';
 import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages';
 import { toast } from '../components/Toast';
+import { VersionsSection } from '../components/VersionsSection';
 import { useCategories, useScore } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
+import { penRecentlyActive, setTools, useTools } from '../lib/annot/tools';
 import { db } from '../lib/db';
+import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
 import { addSession, markOpened, savePage, updateScore } from '../lib/repo';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
-import type { Score } from '../lib/types';
+import type { AnnotItem, AnnotLayer, Score } from '../lib/types';
+
+const NO_ITEMS: AnnotItem[] = [];
+const NO_PAGES = new Map<number, AnnotItem[]>();
+const NO_LAYERS: AnnotLayer[] = [];
 
 type Mode = 'single' | 'spread' | 'scroll';
 
@@ -138,6 +154,33 @@ function Viewer({ score }: { score: Score }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
 
+  // ---- annotations ----
+  const [params, setParams] = useSearchParams();
+  const [annotating, setAnnotating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const annPages = useScoreAnnotations(score.id) ?? NO_PAGES;
+  const progressRec = useLiveQuery(() => db.progress.get(score.id), [score.id]);
+  const hidden = progressRec?.hiddenLayers ?? NO_LAYERS;
+  const palette = usePalette();
+  const visibleFn = useVisible(hidden, settings.noteNames);
+  const tools = useTools();
+  const annot = useAnnotEditing(score.id, annPages, hidden);
+
+  // A new 簡單版 opens straight into the correction tape.
+  useEffect(() => {
+    const tool = params.get('annotate');
+    if (!tool) return;
+    if (tool === 'cover') setTools({ tool: 'cover' });
+    setAnnotating(true);
+    setPanel(true);
+    setParams({}, { replace: true });
+  }, [params, setParams]);
+
+  // ---- metronome ----
+  const eng = useMetronome();
+  const metroHere = eng.playing && eng.source.kind === 'score' && eng.source.scoreId === score.id;
+  const [metroOpen, setMetroOpen] = useState(metroHere);
+
   const phoneLandscape = layout === 'phone' && landscape;
   const canSpread = landscape && winW >= 900 && total > 1;
   const mode: Mode = phoneLandscape ? 'scroll' : canSpread && settings.spread === 'auto' ? 'spread' : 'single';
@@ -182,7 +225,13 @@ function Viewer({ score }: { score: Score }) {
   // Keyboard and Bluetooth page-turner pedals (they send arrow / page keys).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (editing || exporting || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (annotating && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) annot.redo();
+        else undoAndShow();
+        return;
+      }
       if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
         e.preventDefault();
         if (mode === 'scroll') scrollToPage(cur + 1);
@@ -191,7 +240,10 @@ function Viewer({ score }: { score: Score }) {
         e.preventDefault();
         if (mode === 'scroll') scrollToPage(cur - 1);
         else go(-1);
-      } else if (e.key === 'Escape') navigate(-1);
+      } else if (e.key === 'Escape') {
+        if (annotating) setAnnotating(false);
+        else navigate(-1);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -230,10 +282,13 @@ function Viewer({ score }: { score: Score }) {
     if (!s || mode === 'scroll') return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
+    // A palm resting while the pencil writes must not turn the page.
+    if (annotating && penRecentlyActive()) return;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
       go(dx < 0 ? 1 : -1);
       return;
     }
+    if (annotating) return;
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - s.t < 500) {
       const rect = stageRef.current!.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width;
@@ -288,6 +343,48 @@ function Viewer({ score }: { score: Score }) {
 
   const toggleFavorite = () => void updateScore(score.id, { favorite: !score.favorite });
   const showPanel = layout === 'wide' && panel && mode !== 'scroll';
+  const shownPages = mode === 'spread' ? [left, left + 1].filter((n) => n <= total) : [cur];
+  const toolbarInBar = annotating && !showPanel;
+
+  function undoAndShow() {
+    const p = annot.undoPage;
+    annot.undo();
+    if (p && !shownPages.includes(p)) {
+      if (mode === 'scroll') scrollToPage(p);
+      else setPage(p);
+    }
+  }
+
+  const startAnnotating = () => {
+    setAnnotating(true);
+    if (layout === 'wide' && mode !== 'scroll') setPanel(true);
+  };
+
+  const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
+    <AnnotOverlay
+      page={n}
+      aspect={sz.aspect}
+      w={sz.w}
+      h={sz.h}
+      items={annPages.get(n) ?? NO_ITEMS}
+      visible={visibleFn}
+      palette={palette}
+      noteNames={settings.noteNames}
+      editing={annotating}
+      tools={tools}
+      scrollMode={mode === 'scroll'}
+      onCommit={annot.commit}
+    />
+  );
+
+  const pager = {
+    cur,
+    total,
+    prev: () => (mode === 'scroll' ? scrollToPage(cur - 1) : go(-1)),
+    next: () => (mode === 'scroll' ? scrollToPage(cur + 1) : go(1)),
+  };
+
+  const chips = <LayerChips scoreId={score.id} hidden={hidden} pages={annPages} palette={palette} editing={annotating} />;
 
   return (
     <div className={`viewer${layout === 'wide' ? ' viewer--wide' : ''}${chrome ? '' : ' viewer--chromeless'}`}>
@@ -299,8 +396,12 @@ function Viewer({ score }: { score: Score }) {
           <h1 className="ellipsis">{score.title}</h1>
           <span className="ellipsis">{layout === 'wide' ? [scoreMeta(score, ['composer', 'tempo']), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
         </div>
+        {(layout === 'wide' || mode === 'scroll') && chips}
         <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={toggleFavorite} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
           <IconHeart filled={score.favorite} size={21} />
+        </button>
+        <button className="icon-btn" aria-label="匯出 PDF 或圖片" onClick={() => setExporting(true)}>
+          <IconShare size={21} />
         </button>
         {canSpread && mode !== 'scroll' && (
           <button
@@ -322,10 +423,12 @@ function Viewer({ score }: { score: Score }) {
         )}
       </header>
 
+      {layout !== 'wide' && mode !== 'scroll' && <div className="viewer__chips">{chips}</div>}
+
       <div className="viewer__body">
         <div
           ref={stageRef}
-          className={`viewer__stage${mode === 'scroll' ? ' viewer__stage--scroll' : ''}`}
+          className={`viewer__stage${mode === 'scroll' ? ' viewer__stage--scroll' : ''}${annotating ? ' viewer__stage--annotating' : ''}`}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
           onScroll={mode === 'scroll' ? onScroll : undefined}
@@ -349,23 +452,23 @@ function Viewer({ score }: { score: Score }) {
             </div>
           ) : mode === 'scroll' ? (
             Array.from({ length: total }, (_, i) => i + 1).map((n) => (
-              <SheetPage key={n} src={src} n={n} boxW={Math.min(stage.w, 1000)} boxH={stage.h} fitWidth active={visible.has(n)} showNumber />
+              <SheetPage key={n} src={src} n={n} boxW={Math.min(stage.w, 1000)} boxH={stage.h} fitWidth active={visible.has(n)} showNumber overlay={overlay(n)} />
             ))
           ) : mode === 'spread' ? (
             <>
-              <SheetPage src={src} n={left} boxW={(stage.w - 16) / 2} boxH={stage.h} />
+              <SheetPage src={src} n={left} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(left)} />
               {left + 1 <= total ? (
-                <SheetPage src={src} n={left + 1} boxW={(stage.w - 16) / 2} boxH={stage.h} />
+                <SheetPage src={src} n={left + 1} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(left + 1)} />
               ) : (
                 <div style={{ width: (stage.w - 16) / 2 }} />
               )}
             </>
           ) : (
-            <SheetPage src={src} n={cur} boxW={stage.w} boxH={stage.h} />
+            <SheetPage src={src} n={cur} boxW={stage.w} boxH={stage.h} overlay={overlay(cur)} />
           )}
         </div>
 
-        {mode === 'scroll' && (
+        {mode === 'scroll' && !annotating && (
           <nav className="rail" aria-label="翻頁">
             <button className="viewer__barbtn" aria-label="上一頁" onClick={() => scrollToPage(cur - 1)} disabled={cur <= 1}>
               <IconBack size={20} />
@@ -376,17 +479,67 @@ function Viewer({ score }: { score: Score }) {
             <button className="viewer__barbtn" aria-label="下一頁" onClick={() => scrollToPage(cur + 1)} disabled={cur >= total}>
               <IconForward size={20} />
             </button>
+            <button className="viewer__barbtn" aria-label="標註" onClick={startAnnotating}>
+              <IconPen size={20} />
+            </button>
+            <button className="viewer__barbtn" aria-label="節拍器" aria-pressed={metroOpen} onClick={() => setMetroOpen(!metroOpen)}>
+              <IconMetronome size={20} />
+            </button>
           </nav>
         )}
 
-        {showPanel && <InfoPanel score={score} onEdit={() => setEditing(true)} />}
+        {metroOpen && (
+          <MetronomePill
+            score={score}
+            onClose={() => setMetroOpen(false)}
+            style={mode === 'scroll' ? { right: annotating ? 12 : 84 } : undefined}
+          />
+        )}
+
+        {showPanel && (
+          <InfoPanel
+            score={score}
+            tab={annotating ? 'annot' : 'info'}
+            onTab={(t) => setAnnotating(t === 'annot')}
+            onEdit={() => setEditing(true)}
+            onExport={() => setExporting(true)}
+            annotTools={
+              <AnnotToolbar
+                variant="panel"
+                palette={palette}
+                canUndo={annot.canUndo}
+                canRedo={annot.canRedo}
+                onUndo={undoAndShow}
+                onRedo={annot.redo}
+                onDone={() => setAnnotating(false)}
+              />
+            }
+          />
+        )}
       </div>
 
-      {mode !== 'scroll' && (
+      {toolbarInBar && (
+        <AnnotToolbar
+          variant="bar"
+          palette={palette}
+          canUndo={annot.canUndo}
+          canRedo={annot.canRedo}
+          onUndo={undoAndShow}
+          onRedo={annot.redo}
+          onDone={() => setAnnotating(false)}
+          page={pager}
+        />
+      )}
+
+      {mode !== 'scroll' && !toolbarInBar && (
         <div className="viewer__bar" style={showPanel ? { marginRight: 312 } : undefined}>
           <button className="viewer__barbtn" aria-label={mode === 'spread' ? '上兩頁' : '上一頁'} onClick={() => go(-1)} disabled={left <= 1}>
             <IconBack size={20} />
             上一頁
+          </button>
+          <button className="viewer__barbtn" aria-pressed={annotating} onClick={() => (annotating ? setAnnotating(false) : startAnnotating())}>
+            <IconPen size={20} />
+            標註
           </button>
           <div className="pageinfo">
             <span aria-live="polite">
@@ -404,6 +557,10 @@ function Viewer({ score }: { score: Score }) {
               />
             )}
           </div>
+          <button className="viewer__barbtn" aria-pressed={metroOpen} onClick={() => setMetroOpen(!metroOpen)}>
+            <IconMetronome size={20} />
+            節拍
+          </button>
           <button className="viewer__barbtn" aria-label={mode === 'spread' ? '下兩頁' : '下一頁'} onClick={() => go(1)} disabled={left + step > total}>
             <IconForward size={20} />
             下一頁
@@ -412,11 +569,26 @@ function Viewer({ score }: { score: Score }) {
       )}
 
       {editing && <EditScoreSheet score={score} onClose={() => setEditing(false)} />}
+      {exporting && <ExportSheet score={score} current={shownPages} pages={annPages} hidden={hidden} onClose={() => setExporting(false)} />}
     </div>
   );
 }
 
-function InfoPanel({ score, onEdit }: { score: Score; onEdit: () => void }) {
+function InfoPanel({
+  score,
+  tab,
+  onTab,
+  onEdit,
+  onExport,
+  annotTools,
+}: {
+  score: Score;
+  tab: 'info' | 'annot';
+  onTab: (t: 'info' | 'annot') => void;
+  onEdit: () => void;
+  onExport: () => void;
+  annotTools: React.ReactNode;
+}) {
   const cats = useCategories() ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const download = async () => {
@@ -446,18 +618,38 @@ function InfoPanel({ score, onEdit }: { score: Score; onEdit: () => void }) {
     ['頁數', `${score.pageCount} 頁`],
   ];
   return (
-    <aside className="side-panel" aria-label="琴譜資訊">
+    <aside className="side-panel" aria-label={tab === 'annot' ? '標註' : '琴譜資訊'}>
       <div className="seg" role="tablist" aria-label="側邊面板">
-        <button role="tab" aria-selected="true">
+        <button role="tab" aria-selected={tab === 'info'} onClick={() => onTab('info')}>
           資訊
         </button>
-        <button role="tab" aria-selected="false" disabled title="第二階段加入">
+        <button role="tab" aria-selected={tab === 'annot'} onClick={() => onTab('annot')}>
           標註
         </button>
         <button role="tab" aria-selected="false" disabled title="第四階段加入">
           練習
         </button>
       </div>
+      {tab === 'annot' ? annotTools : <InfoBody score={score} rows={rows} onEdit={onEdit} onExport={onExport} download={download} />}
+    </aside>
+  );
+}
+
+function InfoBody({
+  score,
+  rows,
+  onEdit,
+  onExport,
+  download,
+}: {
+  score: Score;
+  rows: [string, React.ReactNode][];
+  onEdit: () => void;
+  onExport: () => void;
+  download: () => void;
+}) {
+  return (
+    <>
       <div>
         <h2 className="serif" style={{ margin: 0, fontSize: 20 }}>
           {score.title}
@@ -483,14 +675,18 @@ function InfoPanel({ score, onEdit }: { score: Score; onEdit: () => void }) {
           {score.notes}
         </p>
       )}
+      <VersionsSection score={score} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 'auto' }}>
         <button className="btn btn--block" onClick={onEdit}>
           <IconEdit size={18} /> 編輯資訊
+        </button>
+        <button className="btn btn--block" onClick={onExport}>
+          <IconShare size={18} /> 匯出 PDF／圖片
         </button>
         <button className="btn btn--block" onClick={download}>
           <IconDownload size={18} /> 下載原始檔
         </button>
       </div>
-    </aside>
+    </>
   );
 }

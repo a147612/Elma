@@ -73,6 +73,61 @@ export type Progress = SyncFields & {
   openCount: number;
   /** Later phases: measure-level position for score following. */
   lastMeasure?: number | null;
+  /** Annotation layers switched off for this score. */
+  hiddenLayers?: AnnotLayer[];
+  /** In-score metronome choices for this score. */
+  metro?: ScoreMetro | null;
+};
+
+/** Per-score metronome: tempo and meter come from the score, these adjust it. */
+export type ScoreMetro = {
+  /** Percent of the score's tempo, 40–150. */
+  pct: number;
+  sound?: string;
+  sub?: number;
+  countIn?: number;
+  accents?: number[] | null;
+};
+
+// ---- annotations -----------------------------------------------------------------
+//
+// Drawn on top of PDF / image pages. Coordinates are in page units: the page
+// is 1000 wide and 1000 / aspect tall, so strokes keep their shape on any
+// screen. One record per page; inside it every item carries its own clock so
+// two devices that edited the same page offline can be merged item by item.
+
+export type AnnotLayer = 'fingering' | 'names' | 'highlight' | 'pen' | 'cover';
+
+/** Semantic colours; the real colour depends on light / dark paper. */
+export type InkColor = 'warm' | 'blue' | 'yellow' | 'ink' | 'green';
+
+type ItemBase = {
+  id: string;
+  /** Item clock, ms. */
+  u: number;
+  /** Tombstone, kept so a deletion merges. */
+  del?: 1;
+};
+
+export type FingerItem = ItemBase & { t: 'finger'; x: number; y: number; text: string; size: number };
+/** step 0–6 = C D E F G A B; alt −1 flat, 0 natural / none, 1 sharp. */
+export type NameItem = ItemBase & { t: 'name'; x: number; y: number; step: number; alt: number; size: number };
+export type BoxItem = ItemBase & { t: 'box'; x: number; y: number; w: number; h: number; label?: string };
+/** pts: x, y, pressure triples, flattened. */
+export type StrokeItem = ItemBase & { t: 'stroke'; layer: 'pen' | 'highlight'; color: InkColor; width: number; pts: number[] };
+export type TextItem = ItemBase & { t: 'text'; x: number; y: number; text: string; color: InkColor; size: number };
+/** Correction tape: paints the page's paper colour over a rectangle. */
+export type CoverItem = ItemBase & { t: 'cover'; x: number; y: number; w: number; h: number };
+
+export type AnnotItem = FingerItem | NameItem | BoxItem | StrokeItem | TextItem | CoverItem;
+
+export type PageAnnotations = SyncFields & {
+  /** `${scoreId}:${page}` */
+  scoreId: string;
+  page: number;
+  /** Page height in page units (1000 / aspect), for export and hit tests. */
+  h?: number;
+  items: AnnotItem[];
 };
 
 export type Category = SyncFields & {
@@ -105,4 +160,4 @@ export type StoredFile = {
   ownerId: string;
 };
 
-export type RecordKind = 'score' | 'progress' | 'category' | 'session';
+export type RecordKind = 'score' | 'progress' | 'category' | 'session' | 'annotation';
