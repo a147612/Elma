@@ -89,7 +89,7 @@ export function Settings() {
           >
             <span>
               音名顯示
-              <span className="hint">第三階段辨識音符後會用到</span>
+              <span className="hint">標在譜上的音名用這種寫法</span>
             </span>
             <span className="value">{NOTE_NAMES_LABEL[s.noteNames]} ›</span>
           </button>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { renderPage, type PDFDocumentProxy } from '../../lib/pdf';
 import { getBlob } from '../../lib/sync/sync';
 import type { FileRef } from '../../lib/types';
@@ -92,6 +92,8 @@ type PageProps = {
   /** Render only when true (lazy pages in scroll mode). */
   active?: boolean;
   showNumber?: boolean;
+  /** Drawn on top of the page (annotations), sized to the page. */
+  overlay?: (s: { w: number; h: number; aspect: number }) => ReactNode;
 };
 
 export function SheetPage(props: PageProps) {
@@ -110,7 +112,7 @@ function usePdfAspect(doc: PDFDocumentProxy, n: number) {
   return a ?? 0.7071;
 }
 
-function PdfPage({ doc, n, boxW, boxH, fitWidth, active = true, showNumber }: PageProps & { doc: PDFDocumentProxy }) {
+function PdfPage({ doc, n, boxW, boxH, fitWidth, active = true, showNumber, overlay }: PageProps & { doc: PDFDocumentProxy }) {
   const aspect = usePdfAspect(doc, n);
   const size = fitWidth ? { w: Math.floor(boxW), h: Math.floor(boxW / aspect) } : fit(boxW, boxH, aspect);
   const holder = useRef<HTMLDivElement>(null);
@@ -138,17 +140,19 @@ function PdfPage({ doc, n, boxW, boxH, fitWidth, active = true, showNumber }: Pa
 
   return (
     <div className="sheet-page" style={{ width: size.w, height: size.h }} data-page={n}>
-      <div ref={holder} style={{ width: '100%', height: '100%' }} />
+      <div ref={holder} className="sheet-page__img" style={{ width: '100%', height: '100%' }} />
       {!ready && <div className="sheet-page__loading">{failed ? '這一頁顯示不出來' : ''}</div>}
       {showNumber && <span className="sheet-page__num">— {n} —</span>}
+      {overlay && ready && overlay({ ...size, aspect })}
     </div>
   );
 }
 
-function ImagePage({ src, n, boxW, boxH, fitWidth, active = true, showNumber }: PageProps & { src: Extract<PageSource, { kind: 'images' }> }) {
+function ImagePage({ src, n, boxW, boxH, fitWidth, active = true, showNumber, overlay }: PageProps & { src: Extract<PageSource, { kind: 'images' }> }) {
   const ref = src.files[n - 1];
   const [url, setUrl] = useState<string | null>(null);
   const [aspect, setAspect] = useState(0.7071);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -179,11 +183,13 @@ function ImagePage({ src, n, boxW, boxH, fitWidth, active = true, showNumber }: 
           onLoad={(e) => {
             const i = e.currentTarget;
             if (i.naturalWidth && i.naturalHeight) setAspect(i.naturalWidth / i.naturalHeight);
+            setLoaded(true);
           }}
         />
       )}
       {!url && <div className="sheet-page__loading">{error ?? ''}</div>}
       {showNumber && <span className="sheet-page__num">— {n} —</span>}
+      {overlay && url && loaded && overlay({ ...size, aspect })}
     </div>
   );
 }

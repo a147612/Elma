@@ -163,3 +163,32 @@ export const IconChevronDown = (p: P) => (
     <path d="m6 9 6 6 6-6" />
   </svg>
 );
+export const IconUndo = (p: P) => (
+  <svg {...base(p, 1.8)}>
+    <path d="M9 7 4.5 11.5 9 16" />
+    <path d="M5 11.5h9.5a5 5 0 0 1 0 10H12" />
+  </svg>
+);
+export const IconRedo = (p: P) => (
+  <svg {...base(p, 1.8)}>
+    <path d="m15 7 4.5 4.5L15 16" />
+    <path d="M19 11.5H9.5a5 5 0 0 0 0 10H12" />
+  </svg>
+);
+export const IconPen = (p: P) => (
+  <svg {...base(p, 1.6)}>
+    <path d="M15.5 4.5 19.5 8.5 9 19H5v-4z" />
+    <path d="m13 7 4 4" />
+  </svg>
+);
+export const IconStop = ({ size = 18, ...p }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...p}>
+    <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />
+  </svg>
+);
+export const IconCopy = (p: P) => (
+  <svg {...base(p, 1.7)}>
+    <rect x="8" y="8" width="12" height="12" rx="2" />
+    <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+  </svg>
+);
