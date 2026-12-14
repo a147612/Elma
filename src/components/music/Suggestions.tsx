@@ -14,16 +14,20 @@ import { toast } from '../Toast';
 export const SuggestLayer = memo(function SuggestLayer({ items, w, h, aspect, palette }: { items: AnnotItem[]; w: number; h: number; aspect: number; palette: Palette }) {
   if (!items.length) return null;
   const c = palette.green;
+  // Boxes under fingering, so a finger inside a key point can still be tapped.
+  const ordered = [...items.filter((i) => i.t === 'box'), ...items.filter((i) => i.t !== 'box')];
   return (
     <svg className="sugg-layer" viewBox={`0 0 1000 ${1000 / aspect}`} width={w} height={h} preserveAspectRatio="none" aria-label="エルマ 建議">
-      {items.map((it) => {
+      {ordered.map((it) => {
         if (it.t === 'finger') {
+          // Same size as the fingering it becomes once accepted.
           const r = it.size * 0.62;
           return (
             <g key={it.id} data-sugg={it.id.split('~')[0]} className="sugg-item" role="button" aria-label={`建議指法 ${it.text}`}>
               <circle cx={it.x} cy={it.y} r={Math.max(r, 14)} fill="transparent" />
-              <circle cx={it.x} cy={it.y} r={r} fill={c} fillOpacity={0.1} stroke={c} strokeWidth={1.6} strokeDasharray="4 3" />
-              <text x={it.x} y={it.y} fontSize={it.size * 0.78} fontWeight={600} fill={c} fontFamily={FONT_GARAMOND} textAnchor="middle" dominantBaseline="central">
+              <circle cx={it.x} cy={it.y} r={r} style={{ fill: 'var(--paper)' }} fillOpacity={0.92} />
+              <circle cx={it.x} cy={it.y} r={r} fill={c} fillOpacity={0.1} stroke={c} strokeWidth={1.4} strokeDasharray="3 2.5" />
+              <text x={it.x} y={it.y} fontSize={it.size} fontWeight={600} fill={c} fontFamily={FONT_GARAMOND} textAnchor="middle" dominantBaseline="central">
                 {it.text}
               </text>
             </g>
@@ -31,10 +35,13 @@ export const SuggestLayer = memo(function SuggestLayer({ items, w, h, aspect, pa
         }
         if (it.t === 'box') {
           return (
-            <g key={it.id} data-sugg={it.id.split('~')[0]} className="sugg-item" role="button" aria-label={`建議重點 ${it.label ?? ''}`}>
-              <rect x={it.x} y={it.y} width={it.w} height={it.h} rx={6} fill={c} fillOpacity={0.07} stroke={c} strokeWidth={2} strokeDasharray="8 6" />
+            // Only the frame and the label take taps: the notes inside stay usable.
+            <g key={it.id} data-sugg={it.id.split('~')[0]} className="sugg-item sugg-item--box" role="button" aria-label={`建議重點 ${it.label ?? ''}`}>
+              <rect x={it.x} y={it.y} width={it.w} height={it.h} rx={6} fill={c} fillOpacity={0.07} stroke="none" />
+              <rect x={it.x} y={it.y} width={it.w} height={it.h} rx={6} fill="none" stroke="transparent" strokeWidth={14} className="sugg-hit" />
+              <rect x={it.x} y={it.y} width={it.w} height={it.h} rx={6} fill="none" stroke={c} strokeWidth={2} strokeDasharray="8 6" />
               {it.label && (
-                <text x={it.x + 4} y={it.y - 7} fontSize={BOX_LABEL_SIZE} fontWeight={500} fill={c} fontFamily={FONT_SANS}>
+                <text x={it.x + 4} y={it.y - 7} fontSize={BOX_LABEL_SIZE} fontWeight={500} fill={c} fontFamily={FONT_SANS} className="sugg-hit">
                   ✦ {it.label}
                 </text>
               )}

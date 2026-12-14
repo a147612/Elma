@@ -12,8 +12,28 @@ export type NotePos = { x: number; y: number; staff: number };
 /**
  * A measure's place on a page, in page units. `staves` and `notes` place
  * marks that hang on a note (エルマ 建議 fingering) or on one staff.
+ *
+ * x, y, staves and notes leave out Verovio's page margin (the music sits in a
+ * translated group). Marks drawn by hand were stored in that frame, and they
+ * come back where they were drawn because the same frame is used both ways;
+ * marks placed from the music itself add the margin (`ox`, `oy`) back.
  */
-export type MeasureBox = { id: string; x: number; y: number; w: number; h: number; sp: number; staves?: { top: number; bottom: number }[]; notes?: Record<string, NotePos> };
+export type MeasureBox = {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  sp: number;
+  ox?: number;
+  oy?: number;
+  staves?: { top: number; bottom: number }[];
+  notes?: Record<string, NotePos>;
+  /** Text and signs around the staves (chord names, tempo, lyrics, note names, pedal…) that fingering should not cover. */
+  busy?: Rect[];
+};
+
+export type Rect = { x1: number; y1: number; x2: number; y2: number };
 
 type Anchored = AnnotItem;
 
@@ -51,8 +71,9 @@ function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<str
   for (const it of items) {
     if (!it.n || it.t !== 'finger') continue;
     const b = it.m ? byId.get(it.m) : undefined;
-    const pos = b?.notes?.[it.n];
-    if (!b || !pos) continue;
+    const raw = b?.notes?.[it.n];
+    if (!b || !raw) continue;
+    const pos = { ...raw, x: raw.x + (b.ox ?? 0), y: raw.y + (b.oy ?? 0) };
     const staves = b.staves?.length ?? 1;
     placed.push({ it, b, pos, below: staves > 1 && pos.staff === staves - 1 });
   }
@@ -67,13 +88,50 @@ function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<str
     // Nearest the staff first: the lowest note above, the highest below.
     g.sort((a, b) => (below ? a.pos.y - b.pos.y : b.pos.y - a.pos.y));
     const { b } = g[0];
-    const st = b.staves?.[g[0].pos.staff] ?? { top: b.y, bottom: b.y + b.h };
-    const edge = below ? Math.max(st.bottom, ...g.map((p) => p.pos.y + b.sp * 0.6)) : Math.min(st.top, ...g.map((p) => p.pos.y - b.sp * 0.6));
+    const ox = b.ox ?? 0;
+    const oy = b.oy ?? 0;
+    const st0 = b.staves?.[g[0].pos.staff] ?? { top: b.y, bottom: b.y + b.h };
+    const st = { top: st0.top + oy, bottom: st0.bottom + oy };
+    let edge = below ? Math.max(st.bottom, ...g.map((p) => p.pos.y + b.sp * 0.6)) : Math.min(st.top, ...g.map((p) => p.pos.y - b.sp * 0.6));
+    let gap = b.sp * 0.9;
+    const sizes = g.map((p) => (p.it as { size?: number }).size ?? 1.8);
+    const x = g[0].pos.x;
+    const r = (Math.max(...sizes) * b.sp * 0.62);
+    const centres = () => {
+      let d = gap;
+      return sizes.map((size) => {
+        const step = size * b.sp * 0.95;
+        const c = d + step / 2;
+        d += step;
+        return below ? edge + c : edge - c;
+      });
+    };
+    // Keep clear of chord names, lyrics and note names: first try the usual
+    // place, then closer to the staff, then past them (if that is not too
+    // far from the notes); otherwise sit close and cover them.
+    const busy = (b.busy ?? []).map((o) => ({ x1: o.x1 + ox, x2: o.x2 + ox, y1: o.y1 + oy, y2: o.y2 + oy }));
+    const pad = r + b.sp * 0.3;
+    const hits = (ys: number[]) => {
+      const lo = Math.min(...ys) - pad;
+      const hi = Math.max(...ys) + pad;
+      return busy.filter((o) => o.x1 < x + r && o.x2 > x - r && o.y1 < hi && o.y2 > lo);
+    };
+    const usual = centres();
+    gap = b.sp * 0.25;
+    const close = centres();
+    let ys = !hits(usual).length ? usual : close;
+    if (hits(close).length && ys === close) {
+      let past = close;
+      for (let tries = 0; tries < 6; tries++) {
+        const hit = hits(past);
+        if (!hit.length) break;
+        edge = below ? Math.max(...hit.map((o) => o.y2)) + b.sp * 0.4 : Math.min(...hit.map((o) => o.y1)) - b.sp * 0.4;
+        past = centres();
+      }
+      if (!hits(past).length && Math.abs(past[0] - close[0]) <= b.sp * (below ? 5 : 2)) ys = past;
+    }
     g.forEach((p, k) => {
-      const size = (p.it as { size?: number }).size ?? 2.4;
-      const step = size * b.sp * 0.95;
-      const y = below ? edge + b.sp * 0.9 + step * (k + 0.5) : edge - b.sp * 0.9 - step * (k + 0.5);
-      out.set(p.it.id, { x: Math.round(p.pos.x * 10) / 10, y: Math.round(y * 10) / 10, size: Math.round(size * b.sp * 10) / 10 });
+      out.set(p.it.id, { x: Math.round(p.pos.x * 10) / 10, y: Math.round(ys[k] * 10) / 10, size: Math.round(sizes[k] * b.sp * 10) / 10 });
     });
   }
   return out;
@@ -92,14 +150,17 @@ function rangeParts(it: Anchored, boxes: MeasureBox[]): { x: number; y: number; 
   const r = (n: number) => Math.round(n * 10) / 10;
   return lines.map((l) => {
     const sp = l[0].sp;
-    const x1 = Math.min(...l.map((b) => b.x)) - sp * 0.4;
-    const x2 = Math.max(...l.map((b) => b.x + b.w)) + sp * 0.4;
-    let top = Math.min(...l.map((b) => b.y)) - sp * 2.2;
-    let bottom = Math.max(...l.map((b) => b.y + b.h)) + sp * 2.2;
+    const ox = l[0].ox ?? 0;
+    const oy = l[0].oy ?? 0;
+    const x1 = Math.min(...l.map((b) => b.x)) + ox - sp * 0.4;
+    const x2 = Math.max(...l.map((b) => b.x + b.w)) + ox + sp * 0.4;
+    // Room for fingering above and below the staves.
+    let top = Math.min(...l.map((b) => b.y)) + oy - sp * 3;
+    let bottom = Math.max(...l.map((b) => b.y + b.h)) + oy + sp * 3;
     const staff = it.st ? l[0].staves?.[it.st - 1] : undefined;
     if (staff) {
-      top = staff.top - sp * 1.6;
-      bottom = staff.bottom + sp * 1.6;
+      top = staff.top + oy - sp * 1.6;
+      bottom = staff.bottom + oy + sp * 1.6;
     }
     return { x: r(x1), y: r(top), w: r(x2 - x1), h: r(bottom - top) };
   });
@@ -198,6 +259,21 @@ function parseLine(d: string | null): { x1: number; y: number; x2: number } | nu
   return { x1: Number(m[1]), y: Number(m[2]), x2: Number(m[3]) };
 }
 
+/** Plain text (its box is where it looks): chord names, words like rit., lyrics and note names. */
+const BUSY = 'g.harm, g.dir, g.reh, g.verse';
+
+/** An element's box in its group's units, where the browser lays the page out (not in tests or detached copies). */
+function bboxOf(el: Element): DOMRect | null {
+  const g = el as SVGGraphicsElement;
+  if (typeof g.getBBox !== 'function') return null;
+  try {
+    const r = g.getBBox();
+    return r.width || r.height ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 function translateOf(use: Element | null): { x: number; y: number } | null {
   if (!use) return null;
   const t = /translate\(\s*([-\d.]+)[ ,]+([-\d.]+)\s*\)/.exec(use.getAttribute('transform') ?? '');
@@ -215,6 +291,9 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
   const ovb = (outer?.getAttribute('viewBox') ?? '0 0 1000 1000').split(/\s+/).map(Number);
   const k = 1000 / (vb[2] || 1000);
   const aspect = (ovb[2] || 1) / (ovb[3] || 1);
+  const margin = translateOf(root.querySelector('g.page-margin')) ?? { x: 0, y: 0 };
+  const ox = margin.x * k;
+  const oy = margin.y * k;
   const boxes: MeasureBox[] = [];
   root.querySelectorAll('g.measure').forEach((m) => {
     const staves = Array.from(m.children).filter((c) => c.classList.contains('staff'));
@@ -230,6 +309,12 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
     const x2 = Math.max(...first.map((l) => Math.max(l.x1, l.x2)));
     const staffBounds: { top: number; bottom: number }[] = [];
     const notes: Record<string, NotePos> = {};
+    const busy: Rect[] = [];
+    m.querySelectorAll(BUSY).forEach((el) => {
+      const r = bboxOf(el);
+      // Music-font glyphs report boxes far taller than they look: skip those.
+      if (r && r.height < sp * 4) busy.push({ x1: r.x * k, y1: r.y * k, x2: (r.x + r.width) * k, y2: (r.y + r.height) * k });
+    });
     staves.forEach((st, si) => {
       const ls = lines(st);
       const t = ls.length ? Math.min(...ls.map((l) => l.y)) : top;
@@ -240,7 +325,7 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
         if (n.id && p) notes[n.id] = { x: (p.x + sp * 0.59) * k, y: p.y * k, staff: si };
       });
     });
-    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, staves: staffBounds, notes });
+    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, ox, oy, staves: staffBounds, notes, busy });
   });
   return { boxes, aspect };
 }

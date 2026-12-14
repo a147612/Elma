@@ -3247,6 +3247,15 @@ button.beat-dot {
   pointer-events: auto;
   cursor: pointer;
 }
+.sugg-item--box {
+  pointer-events: none;
+}
+.sugg-item--box .sugg-hit {
+  pointer-events: stroke;
+}
+.sugg-item--box text.sugg-hit {
+  pointer-events: auto;
+}
 .sugg-pop__who {
   font-size: 12px;
   letter-spacing: 0.04em;

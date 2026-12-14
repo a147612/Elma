@@ -31,7 +31,7 @@ export async function addSuggestions(lib: Library, scoreId: string, list: Sugges
       const finger = String(s.finger ?? '').trim();
       if (!FINGER_RE.test(finger)) throw new Error(`${where}: finger is 1–5, or a change like "3-1"`);
       const m = doc.measureOf(note)!;
-      const it: FingerItem = { id: newId(), u: now, t: 'finger', x: 0, y: 0, text: finger.replace(/\s+/g, ''), size: 2.4, m: idOf(m), n: idOf(note), s: 1, by: 'elma' };
+      const it: FingerItem = { id: newId(), u: now, t: 'finger', x: 0, y: 0, text: finger.replace(/\s+/g, ''), size: 1.8, m: idOf(m), n: idOf(note), s: 1, by: 'elma' };
       if (s.why) it.why = String(s.why).slice(0, 200);
       items.push(it);
       lines.push(`fingering ${it.text} on ${pitchName(doc, note)} m${m.getAttribute('n')} (${it.id})`);
