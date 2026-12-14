@@ -5,6 +5,7 @@ import { LayerChips, usePalette, useScoreAnnotations, useVisible } from '../anno
 import { AnnotOverlay } from '../annot/AnnotOverlay';
 import { AnnotToolbar } from '../annot/AnnotToolbar';
 import { EditScoreSheet } from '../EditScoreSheet';
+import { ExportSheet } from '../ExportSheet';
 import {
   IconBack,
   IconEdit,
@@ -123,6 +124,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const [mark, setMark] = useState<{ kind: string; x: number; y: number } | null>(null);
   const [bigLine, setBigLine] = useState(false);
   const [simplifying, setSimplifying] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
@@ -939,7 +941,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             ) : tab === 'annot' && annotating ? (
               annotBar('panel')
             ) : (
-              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
+              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
           </aside>
         )}
@@ -1008,6 +1010,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
               score={score}
               onEdit={() => (setInfoSheet(false), setInfoOpen(true))}
               onDownload={() => void download()}
+              onExport={() => (setInfoSheet(false), setExporting(true))}
               onOriginal={onOriginal && (() => (setInfoSheet(false), onOriginal()))}
               onRerun={onOriginal && (() => (setInfoSheet(false), setOmrOpen(true)))}
             />
@@ -1017,11 +1020,21 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       {infoOpen && <EditScoreSheet score={score} onClose={() => setInfoOpen(false)} />}
       {omrOpen && <OmrSheet score={score} onClose={() => setOmrOpen(false)} />}
       {simplifying && <CreateVersionSheet score={score} from={score} onClose={() => setSimplifying(false)} />}
+      {exporting && doc && (
+        <ExportSheet
+          score={score}
+          current={[]}
+          pages={annPages ?? NO_PAGES}
+          hidden={hidden}
+          music={{ mei: () => doc.toString(), transpose, keyName: transposedKey(score, transpose), lyrics, hasLyrics: doc.all('verse').length > 0 }}
+          onClose={() => setExporting(false)}
+        />
+      )}
     </div>
   );
 }
 
-function MusicInfo({ score, onEdit, onDownload, onOriginal, onRerun }: { score: Score; onEdit: () => void; onDownload: () => void; onOriginal?: () => void; onRerun?: () => void }) {
+function MusicInfo({ score, onEdit, onDownload, onExport, onOriginal, onRerun }: { score: Score; onEdit: () => void; onDownload: () => void; onExport: () => void; onOriginal?: () => void; onRerun?: () => void }) {
   const cats = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const rows: [string, React.ReactNode][] = [
@@ -1041,7 +1054,8 @@ function MusicInfo({ score, onEdit, onDownload, onOriginal, onRerun }: { score: 
         score={score}
         rows={rows}
         onEdit={onEdit}
-        onExport={onOriginal}
+        onExport={onExport}
+        onOriginal={onOriginal}
         download={onDownload}
         musicMode
         extra={
