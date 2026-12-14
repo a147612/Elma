@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { Switch } from '../components/Bits';
+import { OmrTokenSheet, useOmrReadiness } from '../components/music/Omr';
 import { useImport } from '../components/ImportSheet';
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
@@ -26,6 +28,19 @@ export function Settings() {
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [missing, setMissing] = useState<number | null>(null);
   const [dl, setDl] = useState<{ done: number; total: number } | null>(null);
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [omrRev, setOmrRev] = useState(0);
+  const omr = useOmrReadiness(`${sync.email}:${omrRev}`);
+  const [params, setParams] = useSearchParams();
+
+  // Arriving from a score's 「轉成可播放」: go straight to what is missing.
+  useEffect(() => {
+    if (!params.get('omr') || !omr) return;
+    setParams({}, { replace: true });
+    if (!omr.cloud) setAccount(true);
+    else if (!omr.token) setTokenOpen(true);
+    document.getElementById('omr')?.scrollIntoView({ block: 'start' });
+  }, [params, omr, setParams]);
 
   useEffect(() => {
     void navigator.storage?.estimate?.().then((e) => e.usage !== undefined && setUsage(bytes(e.usage)));
@@ -110,6 +125,29 @@ export function Settings() {
         </div>
       </section>
 
+      <section id="omr">
+        <h2 className="form-section-label">樂譜辨識</h2>
+        <div className="form-group">
+          <button className="settings-row" onClick={() => (omr?.cloud ? setTokenOpen(true) : setAccount(true))}>
+            <span>
+              GitHub 權杖
+              <span className="hint">{omr?.cloud ? '讓エルマ在雲端把 PDF／照片辨識成可播放的樂譜' : '要先登入雲端同步'}</span>
+            </span>
+            <span className="value">{!omr ? '—' : !omr.cloud ? '先登入 ›' : omr.token ? '已設定 ›' : '設定 ›'}</span>
+          </button>
+          <div className="settings-row">
+            <span>
+              匯入後自動辨識
+              <span className="hint">匯入 PDF 或照片後，自動轉成可播放的樂譜</span>
+            </span>
+            <Switch label="匯入後自動辨識" checked={s.omrAuto} onChange={(omrAuto) => setSettings({ omrAuto })} />
+          </div>
+        </div>
+        <p className="form-caption" style={{ marginTop: 8 }}>
+          辨識大約 1–3 分鐘，印刷清楚的譜最準。已經有 MusicXML 檔（.musicxml、.mxl）可以直接匯入，不用辨識。
+        </p>
+      </section>
+
       <section>
         <h2 className="form-section-label">資料與備份</h2>
         <div className="form-group">
@@ -133,7 +171,7 @@ export function Settings() {
           )}
           <button className="settings-row" onClick={() => openImport()}>
             <span>匯入琴譜</span>
-            <span className="value">PDF · 圖片 · 拍照 ›</span>
+            <span className="value">PDF · 圖片 · MusicXML ›</span>
           </button>
           <div className="settings-row">
             <span>
@@ -153,7 +191,7 @@ export function Settings() {
           )}
         </div>
         <p className="form-caption" style={{ marginTop: 8 }}>
-          Google 雲端硬碟備份、匯出 PDF／圖片會在第二階段加入。
+          匯出 PDF／圖片在每份琴譜的「資訊」裡。Google 雲端硬碟備份之後加入。
         </p>
       </section>
 
@@ -170,9 +208,15 @@ export function Settings() {
         <p className="form-caption" style={{ marginTop: 8 }}>
           沿著譜，慢慢走一段路。
         </p>
+        <p className="form-caption credits">
+          平台鋼琴音色：Salamander Grand Piano，Alexander Holm 錄製（CC BY 3.0）。
+          <br />
+          樂譜排版：Verovio（LGPL-3.0）。樂譜辨識：Audiveris（AGPL-3.0）。
+        </p>
       </section>
 
       {account && <AccountSheet onClose={() => setAccount(false)} />}
+      {tokenOpen && <OmrTokenSheet onClose={() => setTokenOpen(false)} onSaved={() => setOmrRev((r) => r + 1)} />}
     </div>
   );
 }

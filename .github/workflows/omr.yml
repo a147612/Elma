@@ -1,0 +1,101 @@
+name: OMR
+
+# 樂譜辨識: エルマ dispatches this workflow to turn a PDF or photographed
+# score into MusicXML with Audiveris (https://github.com/Audiveris/audiveris,
+# AGPL-3.0, run unmodified as a separate program).
+#
+# The app passes two short-lived signed links to its private Supabase storage:
+# one to download the score, one to upload the result. They are read from the
+# event file and masked, so they never show in the public log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job id (from the app)
+        required: true
+      src:
+        description: Signed download link of the score PDF
+        required: true
+      dst:
+        description: Signed upload link for the result JSON
+        required: true
+      lang:
+        description: OCR languages for lyrics and text
+        required: false
+        default: eng+jpn
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/omr.yml', 'scripts/omr/**']
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('辨識 {0}', inputs.job) || 'OMR self-test' }}
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so a new Audiveris release cannot silently change results.
+  AUDIVERIS_TAG: ${{ vars.AUDIVERIS_TAG || '5.11.0' }}
+
+jobs:
+  omr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/omr
+            .env
+          sparse-checkout-cone-mode: false
+
+      - name: Hide the job links
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -c "import json,os;i=json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('inputs') or {};[print('::add-mask::'+i[k]) for k in ('src','dst') if i.get(k)]"
+
+      - name: Cache Audiveris
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/audiveris
+          key: audiveris-${{ env.AUDIVERIS_TAG }}-ubuntu24.04-v2
+
+      - name: Download Audiveris and OCR languages
+        # OCR data comes from tesseract-ocr/tessdata, not tessdata_fast:
+        # Audiveris runs Tesseract in legacy mode, which the fast models lack.
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ~/audiveris/tessdata
+          gh release list -R Audiveris/audiveris --limit 5
+          gh release view "$AUDIVERIS_TAG" -R Audiveris/audiveris --json tagName,assets --jq '.tagName, (.assets[].name)'
+          gh release download "$AUDIVERIS_TAG" -R Audiveris/audiveris -p '*ubuntu24.04*x86_64.deb' -D ~/audiveris
+          for l in eng jpn; do
+            curl -fsSL -o ~/audiveris/tessdata/$l.traineddata https://github.com/tesseract-ocr/tessdata/raw/main/$l.traineddata
+          done
+          ls -la ~/audiveris ~/audiveris/tessdata
+
+      - name: Unpack Audiveris
+        # The package is self-contained (it bundles its own Java); unpacking it
+        # skips the desktop-menu install scripts that fail on a headless runner.
+        run: |
+          mkdir -p ~/audiveris/root
+          [ -x ~/audiveris/root/opt/audiveris/bin/Audiveris ] || dpkg-deb -x ~/audiveris/*.deb ~/audiveris/root
+          echo "AUDIVERIS=$HOME/audiveris/root/opt/audiveris/bin/Audiveris" >> "$GITHUB_ENV"
+          ls ~/audiveris/root/opt/audiveris/bin
+
+      - name: Recognise
+        env:
+          JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
+        run: |
+          export TESSDATA_PREFIX="$HOME/audiveris/tessdata"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python3 scripts/omr/omr.py job
+          else
+            python3 scripts/omr/omr.py selftest
+          fi
+
+      - name: Tell the app it failed
+        if: failure() && github.event_name == 'workflow_dispatch'
+        run: python3 scripts/omr/omr.py fail

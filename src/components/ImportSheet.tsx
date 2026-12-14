@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ACCEPT, commitDraft, draftFromImages, draftsFromFiles, isImage, type ImportDraft } from '../lib/importer';
+import { createFromMusicXml, isMusicXmlFile } from '../lib/music/store';
+import { maybeAutoOmr } from '../lib/omr';
 import { emptyScoreInput, type ScoreInput } from '../lib/repo';
 import { Switch } from './Bits';
 import { IconCamera, IconFile, IconImage } from './Icons';
@@ -40,8 +42,24 @@ function ImportSheet({ initialFiles, categoryId, onClose }: { initialFiles?: Fil
   const addImagesRef = useRef<HTMLInputElement>(null);
   const started = useRef(false);
 
-  const load = useCallback(async (files: File[]) => {
+  const load = useCallback(async (all: File[]) => {
     setStage('loading');
+    // MusicXML is already playable: add it right away, no form needed.
+    const xml = all.filter(isMusicXmlFile);
+    const files = all.filter((f) => !isMusicXmlFile(f));
+    for (const f of xml) {
+      try {
+        const s = await createFromMusicXml(f);
+        toast(`已加入「${s.title}」（可播放）`);
+      } catch (e) {
+        console.error(e);
+        toast(`讀不了「${f.name}」：${(e as Error).message}`);
+      }
+    }
+    if (xml.length && !files.length) {
+      onClose();
+      return;
+    }
     const { drafts: ds, skipped } = await draftsFromFiles(files);
     if (skipped.length) toast(`略過 ${skipped.length} 個無法讀取的檔案：${skipped.slice(0, 2).join('、')}`);
     if (!ds.length) {
@@ -51,7 +69,7 @@ function ImportSheet({ initialFiles, categoryId, onClose }: { initialFiles?: Fil
     setDrafts(ds);
     if (ds.length === 1) setSingle((s) => ({ ...s, title: ds[0].title }));
     setStage('edit');
-  }, []);
+  }, [onClose]);
 
   useEffect(() => {
     if (initialFiles?.length && !started.current) {
@@ -79,18 +97,25 @@ function ImportSheet({ initialFiles, categoryId, onClose }: { initialFiles?: Fil
     setStage('saving');
     let done = 0;
     try {
+      const made = [];
       if (drafts.length === 1) {
         const title = single.title.trim() || drafts[0].title || '新的琴譜';
-        await commitDraft(drafts[0], { ...single, title });
+        made.push(await commitDraft(drafts[0], { ...single, title }));
         toast(`已加入「${title}」`);
       } else {
         for (const d of drafts) {
-          await commitDraft(d, { ...shared, title: d.title.trim() || '新的琴譜', tags: [...shared.tags] });
+          made.push(await commitDraft(d, { ...shared, title: d.title.trim() || '新的琴譜', tags: [...shared.tags] }));
           setProgress(++done / drafts.length);
         }
         toast(`已加入 ${drafts.length} 份琴譜`);
       }
       onClose();
+      // Recognition runs in the cloud; start it after the sheet is gone.
+      void (async () => {
+        let started = 0;
+        for (const s of made) if (await maybeAutoOmr(s)) started++;
+        if (started) toast(started > 1 ? `${started} 份琴譜開始辨識，好了會通知你。` : '開始辨識成可播放的樂譜，好了會通知你。');
+      })();
     } catch (e) {
       console.error(e);
       toast('匯入時出了問題，請再試一次。');
@@ -129,7 +154,7 @@ function ImportSheet({ initialFiles, categoryId, onClose }: { initialFiles?: Fil
             <button className="import-choice" onClick={() => fileRef.current?.click()}>
               <IconFile size={26} />
               <strong>選擇檔案</strong>
-              <span>PDF 或圖片，可以一次選很多個</span>
+              <span>PDF、圖片或 MusicXML，可以一次選很多個</span>
             </button>
             <button className="import-choice" onClick={() => cameraRef.current?.click()}>
               <IconCamera size={26} />

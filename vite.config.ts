@@ -9,6 +9,8 @@ export default defineConfig({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   build: { target: 'es2022', chunkSizeWarningLimit: 1600 },
+  // The Verovio engine runs in a module worker (iOS 15+).
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({
@@ -33,9 +35,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,webmanifest}'],
+        // Piano samples and the Verovio engine (~7 MB) are precached so a
+        // playable score also works offline.
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,webmanifest}', 'samples/piano/*.mp3'],
         globIgnores: ['pdfjs/**'],
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         navigateFallback: 'index.html',
         runtimeCaching: [
           {

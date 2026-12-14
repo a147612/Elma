@@ -1,0 +1,1072 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { LayerChips, usePalette, useScoreAnnotations, useVisible } from '../annot/LayerChips';
+import { AnnotOverlay } from '../annot/AnnotOverlay';
+import { AnnotToolbar } from '../annot/AnnotToolbar';
+import { EditScoreSheet } from '../EditScoreSheet';
+import {
+  IconBack,
+  IconEdit,
+  IconForward,
+  IconHeart,
+  IconInfo,
+  IconMetronome,
+  IconPage,
+  IconPages,
+  IconPen,
+  IconPlay,
+  IconSidebar,
+} from '../Icons';
+import { MetronomePill } from '../metronome/MetronomePill';
+import { toast } from '../Toast';
+import { useLayout } from '../../hooks/useLayout';
+import { setSettings, useSettings } from '../../lib/settings';
+import { penRecentlyActive, useTools } from '../../lib/annot/tools';
+import { db } from '../../lib/db';
+import { mergePage, toPage, type MeasureBox } from '../../lib/music/anchor';
+import type { EditResult } from '../../lib/music/edit';
+import { idOf, MeiDoc, restore } from '../../lib/music/mei';
+import { player, position, usePlayer } from '../../lib/music/player';
+import { measureAt } from '../../lib/music/schedule';
+import { readMei, resetMusic, saveMei } from '../../lib/music/store';
+import { warmUp } from '../../lib/music/verovio';
+import { keyLabel } from '../../lib/music';
+import { markOpened, savePageItems, updateProgress, updateScore } from '../../lib/repo';
+import type { AnnotItem, Hands, Progress, Score } from '../../lib/types';
+import { EditPanel, type Apply } from './EditPanel';
+import { MARKS, MusicPage, PICKABLE } from './MusicPage';
+import { useEngraving, type MusicLayout } from './useEngraving';
+import { CreateVersionSheet } from '../VersionsSection';
+import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
+import { scoreMeta } from '../../lib/scoreText';
+import { getBlob } from '../../lib/sync/sync';
+
+const NO_ITEMS: AnnotItem[] = [];
+const NO_PAGES = new Map<number, AnnotItem[]>();
+
+type Mode = 'single' | 'spread' | 'lines' | 'scroll';
+type PanelTab = 'info' | 'annot' | 'edit';
+
+const MAJOR_PC = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const MINOR_PC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
+
+/** Key name after moving `semi` semitones, e.g. E♭ + 2 → F. */
+export function transposedKey(score: Score, semi: number): string {
+  const k = score.key;
+  if (!k) return semi ? (semi > 0 ? `+${semi}` : `${semi}`) : '原調';
+  const majorPc = (((k.fifths * 7) % 12) + 12) % 12;
+  const pc = (((k.mode === 'minor' ? majorPc + 9 : majorPc) + semi) % 12 + 12) % 12;
+  return k.mode === 'minor' ? `${MINOR_PC[pc]}m` : MAJOR_PC[pc];
+}
+
+const MARK_INFO: Record<string, [string, string]> = {
+  repeat: ['反覆記號與 1.、2. 結尾', '播放照實際順序走：反覆的段落彈兩次，第二次跳過 1. 接 2.，翻頁也跟著走。'],
+  dynam: ['力度', '播放的音量會跟著變：pp 很小聲、p 小聲、mf 中等、f 大聲、ff 很大聲。'],
+  hairpin: ['漸強 ＜、漸弱 ＞', '播放時音量會在這一段慢慢變大或變小，一直到下一個力度記號。'],
+  rit: ['漸慢 rit.', '播放在這一段慢慢放慢到約原速的八成，遇到 a tempo 再回到原速。'],
+  atempo: ['回原速 a tempo', '播放回到原本的速度。'],
+  tempo: ['速度記號', '播放照這個速度。下方「速度」可以整首調快或調慢。'],
+  dir: ['文字記號', '只是給彈的人看的說明，播放不受影響。'],
+  fermata: ['延長記號', '播放時這個音（和同時響的音）拉長約兩倍。'],
+  pedal: ['踏板 Ped. 與放開 ✱', '播放時從 Ped. 開始延音，到 ✱ 放開。'],
+  lyrics: ['歌詞', '上方「歌詞」可以開關。辨識出的日文歌詞常常要手動修正：編輯音符 › 歌詞。'],
+  name: ['音名', '照目前的調（含移調）自動標出。上方「音名」可以換成 Do Re、C D E 或關閉。'],
+};
+
+function markKind(el: Element): string | null {
+  const c = el.classList;
+  const text = el.textContent ?? '';
+  if (c.contains('dynam')) return 'dynam';
+  if (c.contains('hairpin')) return 'hairpin';
+  if (c.contains('fermata')) return 'fermata';
+  if (c.contains('pedal')) return 'pedal';
+  if (c.contains('ending')) return 'repeat';
+  if (c.contains('verse')) return c.contains('elma-name') ? 'name' : 'lyrics';
+  if (c.contains('dir') || c.contains('tempo')) {
+    if (/rit|rall|allarg/i.test(text)) return 'rit';
+    if (/a\s*tempo|tempo\s*(i|primo)/i.test(text)) return 'atempo';
+    return c.contains('tempo') ? 'tempo' : 'dir';
+  }
+  return null;
+}
+
+export function MusicViewer({ score, progress, onOriginal }: { score: Score; progress: Progress | undefined; onOriginal?: () => void }) {
+  const navigate = useNavigate();
+  const { layout, landscape, w: winW } = useLayout();
+  const settings = useSettings();
+  const pl = usePlayer();
+  const tools = useTools();
+  const palette = usePalette();
+
+  const transpose = progress?.transpose ?? 0;
+  const hands: Hands = progress?.hands ?? 'both';
+  const lyrics = progress?.lyrics ?? true;
+  const speed = progress?.speed ?? 100;
+
+  const [chrome, setChrome] = useState(true);
+  const [panel, setPanel] = useState(layout === 'wide');
+  const [tab, setTab] = useState<PanelTab>('info');
+  const [annotating, setAnnotating] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [metroOpen, setMetroOpen] = useState(false);
+  const [pop, setPop] = useState<null | 'tempo' | 'transpose' | 'pen'>(null);
+  const [mark, setMark] = useState<{ kind: string; x: number; y: number } | null>(null);
+  const [bigLine, setBigLine] = useState(false);
+  const [simplifying, setSimplifying] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    warmUp();
+    void markOpened(score.id);
+    player.setPct(speed / 100);
+    return () => {
+      if (player.state.scoreId === score.id) player.stop();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [score.id]);
+
+  // ---- the score document (and edits) ----
+  const [doc, setDoc] = useState<MeiDoc | null>(null);
+  const [rev, setRev] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const ownFiles = useRef(new Set<string>());
+  const fileId = score.music?.file.id;
+  useEffect(() => {
+    if (!fileId || ownFiles.current.has(fileId)) return;
+    let alive = true;
+    readMei(score)
+      .then((t) => {
+        if (!alive) return;
+        setDoc(new MeiDoc(t));
+        setRev((r) => r + 1);
+        undoStack.current = [];
+        redoStack.current = [];
+      })
+      .catch((e: Error) => alive && setLoadError(e.message));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileId]);
+
+  const undoStack = useRef<EditResult[]>([]);
+  const redoStack = useRef<EditResult[]>([]);
+  const pendingFixes = useRef(0);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    if (!doc || pendingFixes.current === 0) return;
+    const n = pendingFixes.current;
+    pendingFixes.current = 0;
+    const id = await saveMei(score.id, doc.toString(), n);
+    if (id) ownFiles.current.add(id);
+  }, [doc, score.id]);
+  const dirty = useRef(false);
+  const scheduleSave = () => {
+    dirty.current = true;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void flush(), 1200);
+  };
+  useEffect(() => () => void flush(), [flush]);
+
+  const apply: Apply = (_label, fn) => {
+    if (!doc) return;
+    try {
+      const r = fn(doc);
+      undoStack.current.push(r);
+      redoStack.current = [];
+      pendingFixes.current += 1;
+      setRev((x) => x + 1);
+      if (r.select !== undefined) setSelected(r.select ?? null);
+      scheduleSave();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  const undoEdit = () => {
+    const r = undoStack.current.pop();
+    if (!r || !doc) return;
+    restore(doc, r.before);
+    redoStack.current.push(r);
+    pendingFixes.current -= 1;
+    setRev((x) => x + 1);
+    scheduleSave();
+    toast(`已復原：${r.label}`);
+  };
+  const redoEdit = () => {
+    const r = redoStack.current.pop();
+    if (!r || !doc) return;
+    restore(doc, r.after);
+    undoStack.current.push(r);
+    pendingFixes.current += 1;
+    setRev((x) => x + 1);
+    scheduleSave();
+  };
+
+  // ---- layout ----
+  const phoneLandscape = layout === 'phone' && landscape;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+  const canSpread = landscape && winW >= 900 && !editing;
+  const mode: Mode = phoneLandscape ? 'lines' : editing && layout === 'phone' ? 'scroll' : canSpread && settings.spread === 'auto' ? 'spread' : 'single';
+  const showPanel = layout === 'wide' && panel && mode !== 'lines';
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const cs = getComputedStyle(el);
+      const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 ? { w, h } : s));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, showPanel]);
+
+  const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : layout === 'phone' ? 6.6 : layout === 'tablet' ? 8.4 : 9.4;
+  const musicLayout: MusicLayout | null = !stage.w
+    ? null
+    : mode === 'lines'
+      ? { kind: 'lines', w: Math.min(stage.w, 1100), perLine: bigLine ? 3 : 4 }
+      : mode === 'scroll'
+        ? { kind: 'pages', w: stage.w, h: 60000 }
+        : mode === 'spread'
+          ? { kind: 'pages', w: (stage.w - 16) / 2, h: stage.h }
+          : { kind: 'pages', w: Math.min(stage.w, stage.h * 0.9), h: stage.h };
+
+  const eng = useEngraving({
+    scoreId: score.id,
+    doc,
+    rev,
+    transpose: editing ? 0 : transpose,
+    names: settings.noteNames,
+    lyrics,
+    showHidden: editing,
+    hands,
+    layout: musicLayout,
+    staffPx,
+  });
+  const total = Math.max(1, eng.pages);
+
+  // ---- page ----
+  const [page, setPage] = useState(1);
+  const left = mode === 'spread' ? page - ((page - 1) % 2) : page;
+  useSessionTracker(score.id, page);
+  const shown = mode === 'spread' ? [left, left + 1].filter((n) => n <= total) : mode === 'single' ? [page] : [];
+  const step = mode === 'spread' ? 2 : 1;
+  const go = useCallback(
+    (delta: number) =>
+      setPage((p) => {
+        const from = mode === 'spread' ? p - ((p - 1) % 2) : p;
+        return Math.min(Math.max(1, from + delta * step), total);
+      }),
+    [mode, step, total],
+  );
+  useEffect(() => {
+    if (page > total && eng.status === 'ready') setPage(total);
+  }, [page, total, eng.status]);
+
+  // Pages to draw.
+  const [visibleLines, setVisibleLines] = useState<Set<number>>(new Set([1, 2, 3]));
+  useEffect(() => {
+    if (eng.status !== 'ready') return;
+    if (mode === 'lines' || mode === 'scroll') eng.ensure([...visibleLines]);
+    else eng.ensure([...shown, ...shown.map((n) => n + step)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eng.status, eng.layoutKey, eng.pages, page, mode, visibleLines, eng.ensure]);
+
+  const onScroll = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const next = new Set<number>();
+    el.querySelectorAll<HTMLElement>('[data-page]').forEach((p) => {
+      const b = p.getBoundingClientRect();
+      if (b.bottom > r.top - r.height && b.top < r.bottom + r.height) next.add(Number(p.dataset.page));
+    });
+    setVisibleLines((v) => (next.size && [...next].some((n) => !v.has(n)) ? new Set([...v, ...next]) : v));
+  };
+  useEffect(() => {
+    if (mode === 'lines' || mode === 'scroll') onScroll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, eng.pages, eng.layoutKey]);
+
+  // Restore the last place (measure index) once laid out.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || eng.status !== 'ready' || !doc) return;
+    restored.current = true;
+    const idx = progress?.lastMeasure ?? 0;
+    const m = doc.measures()[idx];
+    if (idx > 0 && m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eng.status, doc]);
+
+  function reveal(n: number, smooth = false) {
+    if (mode === 'lines' || mode === 'scroll') {
+      setVisibleLines((v) => new Set([...v, n - 1, n, n + 1, n + 2]));
+      requestAnimationFrame(() =>
+        stageRef.current?.querySelector(`[data-page="${n}"]`)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: mode === 'lines' && !bigLine ? 'start' : 'center' }),
+      );
+    } else setPage(n);
+  }
+
+  // Remember where we are (first measure of the page) for next time.
+  useEffect(() => {
+    if (!doc || eng.status !== 'ready' || mode === 'lines' || mode === 'scroll') return;
+    const svg = eng.svg(left);
+    const first = svg && /<g\s+id="([^"]+)"\s+class="measure\b/.exec(svg)?.[1];
+    if (!first) return;
+    const idx = doc.measures().findIndex((m) => idOf(m) === first);
+    const t = setTimeout(() => {
+      if (idx >= 0 && idx !== (progress?.lastMeasure ?? 0)) void updateProgress(score.id, { lastMeasure: idx });
+    }, 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left, eng.status, eng.layoutKey]);
+
+  // ---- playback: highlight what sounds and follow it ----
+  const playing = pl.status === 'playing' && pl.scoreId === score.id;
+  const followRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    let lit: Element[] = [];
+    let lastM = -1;
+    const loop = () => {
+      const s = player.schedule;
+      if (s) {
+        const t = position();
+        const notes = s.notes;
+        let lo = 0;
+        let hi = notes.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (notes[mid].on <= t) lo = mid + 1;
+          else hi = mid;
+        }
+        const now = new Set<string>();
+        for (let i = lo - 1; i >= 0 && notes[i].on > t - 12; i--) if (notes[i].up > t) now.add(notes[i].base);
+        const keep: Element[] = [];
+        for (const el of lit) {
+          if (now.has(el.id)) {
+            keep.push(el);
+            now.delete(el.id);
+          } else el.classList.remove('is-playing');
+        }
+        for (const id of now) {
+          const el = document.getElementById(id);
+          if (el) {
+            el.classList.add('is-playing');
+            keep.push(el);
+          }
+        }
+        lit = keep;
+        const mi = measureAt(s, t);
+        if (mi !== lastM && mi >= 0) {
+          lastM = mi;
+          const base = s.measures[mi].base;
+          followRef.current = base;
+          void eng.pageOfMeasure(base).then((n) => {
+            if (n <= 0 || followRef.current !== base) return;
+            if (mode === 'lines' || mode === 'scroll') {
+              const el = stageRef.current?.querySelector(`[data-page="${n}"]`);
+              stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x !== el && x.classList.remove('is-current'));
+              el?.classList.add('is-current');
+              reveal(n, true);
+            } else {
+              setPage((p) => {
+                const l = mode === 'spread' ? p - ((p - 1) % 2) : p;
+                const inView = mode === 'spread' ? n === l || n === l + 1 : n === p;
+                return inView ? p : n;
+              });
+            }
+          });
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      lit.forEach((el) => el.classList.remove('is-playing'));
+      stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, mode, eng.layoutKey]);
+
+  /** Start time of a measure (first time it is played). */
+  const timeOfMeasure = (base: string): number | null => {
+    const s = eng.schedule;
+    const m = s?.measures.find((x) => x.base === base);
+    return m ? m.t : null;
+  };
+
+  const firstMeasureShown = (): string | null => {
+    if (mode === 'lines' || mode === 'scroll') {
+      const el = stageRef.current;
+      if (!el) return null;
+      const top = el.getBoundingClientRect().top;
+      let best: string | null = null;
+      el.querySelectorAll<SVGGElement>('g.measure').forEach((g) => {
+        if (best) return;
+        if (g.getBoundingClientRect().bottom > top + 10) best = g.id;
+      });
+      return best;
+    }
+    const svg = eng.svg(left);
+    return (svg && /<g\s+id="([^"]+)"\s+class="measure\b/.exec(svg)?.[1]) || null;
+  };
+
+  const togglePlay = () => {
+    if (pl.status === 'loading') return player.pause();
+    if (playing) return player.pause();
+    let from: number | undefined;
+    if (pl.scoreId !== score.id || pl.status === 'idle') {
+      const first = firstMeasureShown();
+      const t = first ? timeOfMeasure(first) : null;
+      from = t !== null && (left > 1 || mode === 'lines' || mode === 'scroll') ? t : 0;
+    }
+    if (selected && doc?.el(selected)) {
+      const m = doc.measureOf(doc.el(selected)!);
+      const t = m ? timeOfMeasure(idOf(m)) : null;
+      if (t !== null && pl.status !== 'paused') from = t;
+    }
+    player.play(score.id, from).catch((e: Error) => toast(e.message));
+  };
+
+  // ---- annotations, anchored to measures ----
+  const annPages = useScoreAnnotations(score.id);
+  const annAll = annPages?.get(0) ?? NO_ITEMS;
+  const hidden = progress?.hiddenLayers ?? [];
+  const visibleFn = useVisible(hidden, settings.noteNames);
+  const boxes = useRef(new Map<number, MeasureBox[]>());
+  const [boxRev, setBoxRev] = useState(0);
+  const onBoxes = useCallback((n: number, b: MeasureBox[]) => {
+    boxes.current.set(n, b);
+    setBoxRev((r) => r + 1);
+  }, []);
+  const annUndo = useRef<{ before: AnnotItem[]; after: AnnotItem[] }[]>([]);
+  const annRedo = useRef<{ before: AnnotItem[]; after: AnnotItem[] }[]>([]);
+  const [, bump] = useState(0);
+  const commitAnnot = (n: number, next: AnnotItem[]) => {
+    const b = boxes.current.get(n);
+    if (!b) return;
+    const after = mergePage(annAll, b, next);
+    annUndo.current.push({ before: annAll, after });
+    annRedo.current = [];
+    void savePageItems(score.id, 0, after);
+    bump((x) => x + 1);
+  };
+  const undoAnnot = () => {
+    const s = annUndo.current.pop();
+    if (!s) return;
+    annRedo.current.push(s);
+    void savePageItems(score.id, 0, s.before);
+    bump((x) => x + 1);
+  };
+  const redoAnnot = () => {
+    const s = annRedo.current.pop();
+    if (!s) return;
+    annUndo.current.push(s);
+    void savePageItems(score.id, 0, s.after);
+    bump((x) => x + 1);
+  };
+  const pageItems = useMemo(() => {
+    const m = new Map<number, AnnotItem[]>();
+    for (const [n, b] of boxes.current) m.set(n, toPage(annAll, b));
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annAll, boxRev]);
+
+  const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) =>
+    annotating || (pageItems.get(n)?.length ?? 0) > 0 ? (
+      <AnnotOverlay
+        page={n}
+        aspect={sz.aspect}
+        w={sz.w}
+        h={sz.h}
+        items={pageItems.get(n) ?? NO_ITEMS}
+        visible={visibleFn}
+        palette={palette}
+        noteNames={settings.noteNames}
+        editing={annotating}
+        tools={tools}
+        scrollMode={mode === 'lines' || mode === 'scroll'}
+        onCommit={(page, next) => commitAnnot(page, next)}
+      />
+    ) : null;
+
+  // ---- taps ----
+  const press = useRef<{ x: number; y: number; t: number; target: Element | null } | null>(null);
+  const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    press.current = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target as Element };
+    if (!editing && !annotating) {
+      // Long press on a measure: play from there.
+      const g = (e.target as Element).closest?.('g.measure');
+      if (longTimer.current) clearTimeout(longTimer.current);
+      if (g)
+        longTimer.current = setTimeout(() => {
+          const t = timeOfMeasure(g.id);
+          if (t === null) return;
+          press.current = null;
+          if (navigator.vibrate) navigator.vibrate(10);
+          player.play(score.id, t).catch((err: Error) => toast(err.message));
+        }, 550);
+    }
+  };
+  const cancelLong = () => {
+    if (longTimer.current) clearTimeout(longTimer.current);
+    longTimer.current = null;
+  };
+  const pickAt = (x: number, y: number, target: Element | null): string | null => {
+    const direct = target?.closest?.(PICKABLE);
+    if (direct?.id) return direct.id;
+    // Fingers are bigger than noteheads: take the nearest note within reach.
+    let best: string | null = null;
+    let bestD = 26 * 26;
+    stageRef.current?.querySelectorAll('g.note, g.rest').forEach((g) => {
+      const r = g.getBoundingClientRect();
+      const cx = Math.max(r.left, Math.min(x, r.right));
+      const cy = Math.max(r.top, Math.min(y, r.bottom));
+      const d = (cx - x) ** 2 + (cy - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = g.id;
+      }
+    });
+    return best;
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    cancelLong();
+    const s = press.current;
+    press.current = null;
+    if (!s) return;
+    const dx = e.clientX - s.x;
+    const dy = e.clientY - s.y;
+    const tap = Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - s.t < 500;
+    if (editing) {
+      if (tap) setSelected(pickAt(e.clientX, e.clientY, s.target));
+      return;
+    }
+    if (annotating && penRecentlyActive()) return;
+    if (mode !== 'lines' && mode !== 'scroll' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      go(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (annotating || !tap) return;
+    const markEl = s.target?.closest?.(MARKS);
+    const kind = markEl && markKind(markEl);
+    if (kind) {
+      setMark({ kind, x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (playing) {
+      const g = s.target?.closest?.('g.measure');
+      const t = g ? timeOfMeasure(g.id) : null;
+      if (t !== null) {
+        player.seek(t);
+        return;
+      }
+    }
+    if (mode === 'lines' || mode === 'scroll') {
+      setChrome((c) => !c);
+      return;
+    }
+    const rect = stageRef.current!.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    if (x < 0.3) go(-1);
+    else if (x > 0.7) go(1);
+    else setChrome((c) => !c);
+  };
+
+  // ---- keyboard ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (infoOpen || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (editing) (e.shiftKey ? redoEdit : undoEdit)();
+        else if (annotating) (e.shiftKey ? redoAnnot : undoAnnot)();
+        return;
+      }
+      if (e.key === ' ') {
+        e.preventDefault();
+        togglePlay();
+      } else if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key) && mode !== 'lines' && mode !== 'scroll') {
+        e.preventDefault();
+        go(1);
+      } else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key) && mode !== 'lines' && mode !== 'scroll') {
+        e.preventDefault();
+        go(-1);
+      } else if (e.key === 'Escape') {
+        if (editing) stopEditing();
+        else if (annotating) setAnnotating(false);
+        else navigate(-1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // A new 簡單版 opens straight into note editing.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (!params.get('edit') || !doc) return;
+    setParams({}, { replace: true });
+    startEditing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, doc]);
+
+  // ---- modes ----
+  const startEditing = () => {
+    player.pause();
+    setAnnotating(false);
+    setEditing(true);
+    setTab('edit');
+    if (layout === 'wide') setPanel(true);
+    if (transpose) toast('編輯時顯示原調，完成後會回到移調。');
+  };
+  const stopEditing = () => {
+    setEditing(false);
+    setSelected(null);
+    if (tab === 'edit') setTab('info');
+    void flush();
+  };
+  const startAnnotating = () => {
+    setEditing(false);
+    setSelected(null);
+    setAnnotating(true);
+    setTab('annot');
+    if (layout === 'wide') setPanel(true);
+  };
+
+  const setTranspose = (n: number) => void updateProgress(score.id, { transpose: Math.max(-6, Math.min(6, n)) });
+  const setSpeed = (pct: number) => {
+    const v = Math.max(40, Math.min(150, Math.round(pct)));
+    player.setPct(v / 100);
+    void updateProgress(score.id, { speed: v });
+  };
+  const cycleHands = () => {
+    const order: Hands[] = ['both', 'right', 'left'];
+    const next = order[(order.indexOf(hands) + 1) % 3];
+    void updateProgress(score.id, { hands: next });
+    toast(next === 'both' ? '播放雙手' : next === 'right' ? '只播右手' : '只播左手');
+  };
+
+  const bpm = score.tempo ?? doc?.firstTempo() ?? 80;
+  const keyNow = transposedKey(score, transpose);
+  const trLabel = transpose === 0 ? '原調' : transpose > 0 ? `+${transpose}` : `${transpose}`;
+  const handsLabel = hands === 'both' ? '雙手' : hands === 'right' ? '右手' : '左手';
+  const hasLyrics = useMemo(() => !!doc && doc.all('verse').length > 0, [doc, rev]);
+
+  const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : mode === 'single' ? `第 ${page} / ${total} 頁` : `${score.music?.measures ?? doc?.measures().length ?? 0} 小節`;
+  const subtitle = [pageText, transpose ? `${keyNow}（移調 ${trLabel}）` : score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
+
+  const chips = (
+    <LayerChips
+      scoreId={score.id}
+      hidden={hidden}
+      pages={annPages ?? NO_PAGES}
+      palette={palette}
+      editing={annotating}
+      always
+      before={
+        mode === 'lines' && (
+          <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
+            放大一行
+          </button>
+        )
+      }
+      after={
+        <>
+          {hasLyrics && (
+            <button className="layer-chip" aria-pressed={lyrics} onClick={() => void updateProgress(score.id, { lyrics: !lyrics })}>
+              <span className="layer-chip__dot" style={{ background: 'var(--warm)' }} />
+              歌詞
+            </button>
+          )}
+          {onOriginal && (
+            <button className="layer-chip" onClick={onOriginal} title="看原本的 PDF／圖片">
+              原譜
+            </button>
+          )}
+        </>
+      }
+    />
+  );
+
+  const editPanel = doc && (
+    <EditPanel
+      variant={showPanel ? 'panel' : 'sheet'}
+      doc={doc}
+      rev={rev}
+      selected={selected}
+      onSelect={setSelected}
+      apply={apply}
+      canUndo={undoStack.current.length > 0}
+      canRedo={redoStack.current.length > 0}
+      onUndo={undoEdit}
+      onRedo={redoEdit}
+      onDone={stopEditing}
+      score={score}
+      onReset={() => void doReset()}
+      onSimplify={() => setSimplifying(true)}
+    />
+  );
+
+  async function doReset() {
+    if (!confirm('把所有修改還原成辨識（匯入）時的樣子？')) return;
+    try {
+      await flush();
+      const text = await resetMusic(score);
+      if (text) {
+        setDoc(new MeiDoc(text));
+        setRev((r) => r + 1);
+        undoStack.current = [];
+        redoStack.current = [];
+        toast('已還原');
+      }
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
+  const annotBar = (variant: 'panel' | 'bar') => (
+    <AnnotToolbar
+      variant={variant}
+      palette={palette}
+      canUndo={annUndo.current.length > 0}
+      canRedo={annRedo.current.length > 0}
+      onUndo={undoAnnot}
+      onRedo={redoAnnot}
+      onDone={() => setAnnotating(false)}
+      page={variant === 'bar' && mode !== 'lines' && mode !== 'scroll' ? { cur: page, total, prev: () => go(-1), next: () => go(1) } : undefined}
+    />
+  );
+
+  const download = async () => {
+    if (!score.music) return;
+    const ref = score.music.original;
+    const blob = await getBlob(ref, score.id);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = ref.name || `${score.title}.mxl`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+
+  const renderPage = (n: number, w: number, h?: number, cls?: string) => (
+    <MusicPage
+      key={n}
+      n={n}
+      svg={eng.svg(n)}
+      w={w}
+      h={h}
+      selected={editing ? selected : null}
+      className={cls}
+      onBoxes={onBoxes}
+      overlay={overlay(n)}
+      label={mode === 'single' || mode === 'spread' ? `— ${n} —` : undefined}
+    />
+  );
+
+  const linesW = Math.min(stage.w, 1100);
+  const status =
+    loadError || eng.error ? (
+      <div className="empty">
+        <h2>樂譜打不開</h2>
+        <p>{loadError || eng.error}</p>
+        {onOriginal && (
+          <button className="btn" onClick={onOriginal}>
+            看原譜
+          </button>
+        )}
+      </div>
+    ) : !doc || eng.status === 'idle' || (eng.status === 'loading' && !eng.pages) ? (
+      <div className="sub" style={{ fontSize: 14 }}>
+        排版中…
+      </div>
+    ) : null;
+
+  const barBtn = 'viewer__barbtn';
+  const playBtn = (
+    <button className="play-btn" aria-label={playing ? '暫停' : pl.status === 'loading' && pl.scoreId === score.id ? '載入鋼琴音色中' : '播放'} onClick={togglePlay}>
+      {pl.status === 'loading' && pl.scoreId === score.id ? (
+        <span className="play-btn__load">{Math.round(pl.loading * 100)}%</span>
+      ) : playing ? (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="5" width="4" height="14" rx="1" />
+          <rect x="14" y="5" width="4" height="14" rx="1" />
+        </svg>
+      ) : (
+        <IconPlay size={18} />
+      )}
+    </button>
+  );
+  const controls = (
+    <>
+      {playBtn}
+      <button className={`${barBtn} bar-stat`} aria-label="播放速度" aria-expanded={pop === 'tempo'} onClick={() => setPop(pop === 'tempo' ? null : 'tempo')}>
+        <span className="garamond bar-stat__big">♩ {Math.round((bpm * speed) / 100)}</span>
+        <span>速度 {speed}%</span>
+      </button>
+      <button className={`${barBtn} bar-stat`} aria-label="移調" aria-expanded={pop === 'transpose'} onClick={() => setPop(pop === 'transpose' ? null : 'transpose')}>
+        <span className="garamond bar-stat__big">{keyNow}</span>
+        <span>移調 {transpose === 0 ? '±0' : trLabel}</span>
+      </button>
+      <button className={barBtn} aria-label={`播放：${handsLabel}，點一下切換`} onClick={cycleHands}>
+        <HandsIcon hands={hands} />
+        {handsLabel}
+      </button>
+      <button className={barBtn} aria-pressed={metroOpen} aria-label="節拍器" onClick={() => setMetroOpen(!metroOpen)}>
+        <IconMetronome size={20} />
+        節拍
+      </button>
+      <button className={barBtn} aria-label="標註或編輯音符" aria-expanded={pop === 'pen'} onClick={() => setPop(pop === 'pen' ? null : 'pen')}>
+        <IconPen size={20} />
+        標註
+      </button>
+    </>
+  );
+
+  return (
+    <div className={`viewer music-viewer music-viewer--${mode} music-viewer--${layout}${layout === 'wide' ? ' viewer--wide' : ''}${chrome || editing || annotating ? '' : ' viewer--chromeless'}`}>
+      <header className="viewer__head" style={mode === 'lines' ? { minHeight: 46, paddingTop: 'calc(var(--safe-top) + 2px)' } : undefined}>
+        <button className="icon-btn" aria-label="返回" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/library'))}>
+          <IconBack size={22} />
+        </button>
+        <div className="viewer__title">
+          <h1 className="ellipsis">{score.title}</h1>
+          <span className="ellipsis">{layout === 'wide' ? [scoreMeta(score, ['composer', 'tempo']), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
+        </div>
+        {(layout === 'wide' || mode === 'lines') && chips}
+        <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={() => void updateScore(score.id, { favorite: !score.favorite })} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
+          <IconHeart filled={score.favorite} size={21} />
+        </button>
+        {canSpread && mode !== 'lines' && (
+          <button className="icon-btn" aria-label={mode === 'spread' ? '改成單頁' : '改成雙頁'} onClick={() => setSettings({ spread: mode === 'spread' ? 'single' : 'auto' })}>
+            {mode === 'spread' ? <IconPage size={21} /> : <IconPages size={21} />}
+          </button>
+        )}
+        {layout === 'wide' && mode !== 'lines' ? (
+          <button className="icon-btn" aria-label={panel ? '收起資訊面板' : '打開資訊面板'} aria-pressed={panel} onClick={() => setPanel(!panel)}>
+            <IconSidebar size={21} />
+          </button>
+        ) : (
+          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setInfoOpen(true)}>
+            <IconInfo size={21} />
+          </button>
+        )}
+      </header>
+
+      {layout !== 'wide' && mode !== 'lines' && <div className="viewer__chips">{chips}</div>}
+
+      <div className="viewer__body">
+        <div
+          ref={stageRef}
+          className={`viewer__stage music-stage music-stage--${mode}${annotating ? ' viewer__stage--annotating' : ''}${editing ? ' music-stage--editing' : ''}${bigLine ? ' music-stage--big' : ''}${playing ? ' music-stage--playing' : ''}`}
+          onPointerDown={onPointerDown}
+          onPointerUp={onPointerUp}
+          onPointerCancel={cancelLong}
+          onPointerMove={(e) => {
+            const s = press.current;
+            if (s && (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10)) cancelLong();
+          }}
+          onScroll={mode === 'lines' || mode === 'scroll' ? onScroll : undefined}
+        >
+          {status ??
+            (mode === 'lines' || mode === 'scroll' ? (
+              Array.from({ length: total }, (_, i) => i + 1).map((n) => renderPage(n, mode === 'lines' ? linesW : stage.w, undefined, mode === 'lines' ? 'music-page--line' : 'music-page--scroll'))
+            ) : mode === 'spread' ? (
+              <>
+                {renderPage(left, (stage.w - 16) / 2, stage.h)}
+                {left + 1 <= total ? renderPage(left + 1, (stage.w - 16) / 2, stage.h) : <div style={{ width: (stage.w - 16) / 2 }} />}
+              </>
+            ) : (
+              renderPage(page, Math.min(stage.w, stage.h * 0.9), stage.h)
+            ))}
+        </div>
+
+        {mode === 'lines' && !annotating && !editing && (
+          <nav className="rail rail--music" aria-label="播放">
+            {controls}
+          </nav>
+        )}
+
+        {metroOpen && <MetronomePill score={score} onClose={() => setMetroOpen(false)} style={mode === 'lines' ? { right: 84, left: 'auto', transform: 'none' } : { bottom: 10 }} />}
+
+        {showPanel && (
+          <aside className="side-panel" aria-label="琴譜面板">
+            <div className="seg" role="tablist" aria-label="側邊面板">
+              <button role="tab" aria-selected={tab === 'info'} onClick={() => (editing ? stopEditing() : annotating ? setAnnotating(false) : setTab('info'))}>
+                資訊
+              </button>
+              <button role="tab" aria-selected={tab === 'annot'} onClick={startAnnotating}>
+                標註
+              </button>
+              <button role="tab" aria-selected={tab === 'edit'} onClick={startEditing}>
+                編輯音符
+              </button>
+            </div>
+            {tab === 'edit' && editing ? (
+              editPanel
+            ) : tab === 'annot' && annotating ? (
+              annotBar('panel')
+            ) : (
+              <MusicInfo score={score} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onOriginal={onOriginal} />
+            )}
+          </aside>
+        )}
+      </div>
+
+      {pop === 'tempo' && <TempoPop bpm={bpm} speed={speed} onSpeed={setSpeed} onClose={() => setPop(null)} />}
+      {pop === 'transpose' && <TransposePop score={score} value={transpose} onChange={setTranspose} onClose={() => setPop(null)} />}
+      {pop === 'pen' && (
+        <div className="pop pop--bottom" role="menu" onPointerDown={(e) => e.stopPropagation()}>
+          <button role="menuitem" className="pop__item" onClick={() => (setPop(null), startAnnotating())}>
+            <IconPen size={18} /> 標註<span className="hint">手寫、螢光筆、指法、文字</span>
+          </button>
+          <button role="menuitem" className="pop__item" onClick={() => (setPop(null), startEditing())}>
+            <IconEdit size={18} /> 編輯音符<span className="hint">修正辨識錯誤、隱藏和音、記號、歌詞</span>
+          </button>
+          <div className="pop__scrim" onClick={() => setPop(null)} />
+        </div>
+      )}
+
+      {mark && (
+        <div className="mark-info" role="dialog" aria-label={MARK_INFO[mark.kind]?.[0]} style={{ left: Math.min(Math.max(12, mark.x - 140), window.innerWidth - 292), top: Math.min(mark.y + 14, window.innerHeight - 170) }}>
+          <strong>{MARK_INFO[mark.kind]?.[0]}</strong>
+          <p>{MARK_INFO[mark.kind]?.[1]}</p>
+          <button className="btn btn--small" onClick={() => setMark(null)}>
+            知道了
+          </button>
+          <div className="pop__scrim" onClick={() => setMark(null)} />
+        </div>
+      )}
+
+      {editing && !showPanel && <div className="edit-sheet">{editPanel}</div>}
+      {annotating && !showPanel && annotBar('bar')}
+
+      {mode !== 'lines' && !editing && !(annotating && !showPanel) && (
+        <div className="viewer__bar music-bar" style={showPanel ? { marginRight: 312 } : undefined}>
+          {layout !== 'phone' && (
+            <button className={barBtn} aria-label={mode === 'spread' ? '上兩頁' : '上一頁'} onClick={() => go(-1)} disabled={left <= 1 || mode === 'scroll'}>
+              <IconBack size={20} />
+            </button>
+          )}
+          {controls}
+          {layout !== 'phone' && (
+            <>
+              <span className="music-bar__page garamond">{mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : page} / {total}</span>
+              <button className={barBtn} aria-label={mode === 'spread' ? '下兩頁' : '下一頁'} onClick={() => go(1)} disabled={left + step > total}>
+                <IconForward size={20} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {infoOpen && <EditScoreSheet score={score} onClose={() => setInfoOpen(false)} />}
+      {simplifying && <CreateVersionSheet score={score} from={score} onClose={() => setSimplifying(false)} />}
+    </div>
+  );
+}
+
+function MusicInfo({ score, onEdit, onDownload, onOriginal }: { score: Score; onEdit: () => void; onDownload: () => void; onOriginal?: () => void }) {
+  const cats = useLiveQuery(() => db.categories.toArray(), []) ?? [];
+  const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
+  const rows: [string, React.ReactNode][] = [
+    ['作曲者', score.composer],
+    ['編曲者', score.arranger],
+    ['出處', score.origin],
+    ['調性', score.key && keyLabel(score.key)],
+    ['拍號', score.timeSig],
+    ['速度', score.tempo && `♩ = ${score.tempo}`],
+    ['分類', names.join('、')],
+    ['標籤', score.tags.join('、')],
+    ['樂譜', score.music ? `${score.music.measures ?? ''} 小節 · ${score.music.from === 'omr' ? '辨識' : '匯入'}${score.music.fixes ? `，已修 ${score.music.fixes} 處` : ''}` : ''],
+  ];
+  return (
+    <>
+      <InfoBody score={score} rows={rows} onEdit={onEdit} onExport={onOriginal} download={onDownload} musicMode />
+    </>
+  );
+}
+
+function HandsIcon({ hands }: { hands: Hands }) {
+  return (
+    <svg width="22" height="20" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <rect x="2" y="4" width="7" height="12" rx="2" opacity={hands === 'right' ? 0.3 : 1} />
+      <rect x="13" y="4" width="7" height="12" rx="2" opacity={hands === 'left' ? 0.3 : 1} />
+    </svg>
+  );
+}
+
+function TempoPop({ bpm, speed, onSpeed, onClose }: { bpm: number; speed: number; onSpeed: (n: number) => void; onClose: () => void }) {
+  return (
+    <div className="pop pop--bottom" role="dialog" aria-label="播放速度">
+      <div className="pop__row">
+        <strong className="garamond" style={{ fontSize: 22 }}>
+          ♩ {Math.round((bpm * speed) / 100)}
+        </strong>
+        <span className="sub">原速 ♩ {bpm} 的 {speed}%</span>
+      </div>
+      <div className="pop__row">
+        <button className="btn btn--small" aria-label="減慢 5%" onClick={() => onSpeed(speed - 5)}>
+          −
+        </button>
+        <input type="range" min={40} max={150} step={5} value={speed} onChange={(e) => onSpeed(Number(e.target.value))} aria-label="速度百分比" style={{ flex: 1 }} />
+        <button className="btn btn--small" aria-label="加快 5%" onClick={() => onSpeed(speed + 5)}>
+          +
+        </button>
+      </div>
+      <div className="pop__row">
+        {[50, 75, 90, 100].map((v) => (
+          <button key={v} className="chip chip--small" aria-pressed={speed === v} onClick={() => onSpeed(v)}>
+            {v}%
+          </button>
+        ))}
+      </div>
+      <div className="pop__scrim" onClick={onClose} />
+    </div>
+  );
+}
+
+function TransposePop({ score, value, onChange, onClose }: { score: Score; value: number; onChange: (n: number) => void; onClose: () => void }) {
+  return (
+    <div className="pop pop--bottom" role="dialog" aria-label="移調">
+      <div className="pop__row" style={{ justifyContent: 'center', gap: 18 }}>
+        <button className="btn" aria-label="降半音" onClick={() => onChange(value - 1)} disabled={value <= -6}>
+          −
+        </button>
+        <div style={{ textAlign: 'center', minWidth: 90 }}>
+          <strong className="garamond" style={{ fontSize: 26 }}>
+            {transposedKey(score, value)}
+          </strong>
+          <div className="sub" style={{ fontSize: 12 }}>
+            {value === 0 ? '原調' : `${value > 0 ? '升' : '降'} ${Math.abs(value)} 個半音`}
+          </div>
+        </div>
+        <button className="btn" aria-label="升半音" onClick={() => onChange(value + 1)} disabled={value >= 6}>
+          +
+        </button>
+      </div>
+      <p className="hint" style={{ margin: 0, textAlign: 'center' }}>
+        譜、音名和播放都會一起換調；原本的樂譜不會被改。
+      </p>
+      {value !== 0 && (
+        <button className="btn btn--small" onClick={() => onChange(0)} style={{ alignSelf: 'center' }}>
+          回原調
+        </button>
+      )}
+      <div className="pop__scrim" onClick={onClose} />
+    </div>
+  );
+}

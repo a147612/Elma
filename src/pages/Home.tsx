@@ -7,7 +7,7 @@ import { useProgressMap, useScores, useSessions } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
 import { dayAndTime, dayKey, homeDate, minutes, relative, zhWeekday } from '../lib/format';
 import { keyLabel } from '../lib/music';
-import type { Score, Session } from '../lib/types';
+import type { Progress, Score, Session } from '../lib/types';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -46,13 +46,15 @@ export function Home() {
 
       <div className="home-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {cur ? (
+          {cur ? (() => {
+            const pos = placeOf(cur.score, cur.p);
+            return (
             <section className="hero" aria-label="繼續練習">
               <Rings />
               <div className="hero__top">
                 <span>繼續練習</span>
                 <span>
-                  第 {Math.min(cur.p.lastPage, cur.score.pageCount)} / {cur.score.pageCount} 頁
+                  第 {pos.at} / {pos.total} {pos.unit}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -61,19 +63,20 @@ export function Home() {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div className="hero__bar">
-                  <div style={{ width: `${Math.round((Math.min(cur.p.lastPage, cur.score.pageCount) / Math.max(1, cur.score.pageCount)) * 100)}%` }} />
+                  <div style={{ width: `${Math.round((pos.at / Math.max(1, pos.total)) * 100)}%` }} />
                 </div>
                 <p style={{ fontSize: 12 }}>
-                  上次停在第 {cur.p.lastPage} 頁 · {dayAndTime(cur.p.lastOpenedAt)}
+                  上次停在第 {pos.at} {pos.unit} · {dayAndTime(cur.p.lastOpenedAt)}
                 </p>
               </div>
               <div className="hero__actions">
                 <Link to={`/score/${cur.score.id}`} className="hero__primary">
-                  <IconPlay size={16} />從第 {cur.p.lastPage} 頁繼續
+                  <IconPlay size={16} />從第 {pos.at} {pos.unit}繼續
                 </Link>
               </div>
             </section>
-          ) : (
+            );
+          })() : (
             <section className="hero" aria-label="開始">
               <Rings />
               <div className="hero__top">
@@ -123,6 +126,16 @@ export function Home() {
       </div>
     </div>
   );
+}
+
+/** Where practice stopped: a page, or a measure on a playable score. */
+function placeOf(s: Score, p: Progress): { at: number; total: number; unit: string } {
+  const music = !!s.music && (p.view !== 'original' || !s.files.length);
+  if (music) {
+    const total = Math.max(1, s.music!.measures ?? 1);
+    return { at: Math.min(total, (p.lastMeasure ?? 0) + 1), total, unit: '小節' };
+  }
+  return { at: Math.min(Math.max(1, p.lastPage), Math.max(1, s.pageCount)), total: Math.max(1, s.pageCount), unit: '頁' };
 }
 
 function heroMeta(s: Score) {

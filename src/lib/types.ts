@@ -22,7 +22,7 @@ export type Mode = 'major' | 'minor';
 /** Key signature: -7 (7 flats) .. +7 (7 sharps), plus mode. */
 export type KeySig = { fifths: number; mode: Mode };
 
-export type FileRole = 'page' | 'pdf' | 'thumb' | 'cover' | 'musicxml';
+export type FileRole = 'page' | 'pdf' | 'thumb' | 'cover' | 'musicxml' | 'mei';
 
 export type FileRef = {
   id: string;
@@ -59,11 +59,41 @@ export type Score = SyncFields & {
   pageCount: number;
   createdAt: number;
 
+  /** Playable version (phase 3): recognised or imported notation. */
+  music?: ScoreMusic | null;
+  /** A recognition (OMR) job in progress, or the last failure. */
+  omr?: OmrJob | null;
   // Reserved for later phases; kept optional so older records stay valid.
   musicXmlId?: string | null;
   /** Id of the score this one is a simplified copy of. */
   versionOf?: string | null;
 };
+
+/**
+ * The playable score. `file` is MEI (gzip), the format the engraver and the
+ * note editor work on; `original` is the MusicXML as it was recognised or
+ * imported, kept so every fix can be undone and for export.
+ */
+export type ScoreMusic = {
+  file: FileRef;
+  original: FileRef;
+  from: 'omr' | 'import';
+  /** Manual fixes so far (已修 N 處). */
+  fixes: number;
+  /** When it was recognised / imported. */
+  at: number;
+  measures?: number;
+};
+
+export type OmrJob = {
+  job: string;
+  status: 'running' | 'failed';
+  startedAt: number;
+  runId?: number | null;
+  error?: string | null;
+};
+
+export type Hands = 'both' | 'right' | 'left';
 
 /** Per-score reading position, its own record so it never clobbers metadata edits. */
 export type Progress = SyncFields & {
@@ -77,6 +107,14 @@ export type Progress = SyncFields & {
   hiddenLayers?: AnnotLayer[];
   /** In-score metronome choices for this score. */
   metro?: ScoreMetro | null;
+  /** Playable scores: show the engraved notation or the original pages. */
+  view?: 'music' | 'original' | null;
+  /** Semitones, −6 … +6. */
+  transpose?: number | null;
+  /** Playback speed in percent. */
+  speed?: number | null;
+  hands?: Hands | null;
+  lyrics?: boolean | null;
 };
 
 /** Per-score metronome: tempo and meter come from the score, these adjust it. */
@@ -107,6 +145,8 @@ type ItemBase = {
   u: number;
   /** Tombstone, kept so a deletion merges. */
   del?: 1;
+  /** On an engraved (playable) score: the measure the item is anchored to. */
+  m?: string;
 };
 
 export type FingerItem = ItemBase & { t: 'finger'; x: number; y: number; text: string; size: number };
@@ -160,4 +200,7 @@ export type StoredFile = {
   ownerId: string;
 };
 
-export type RecordKind = 'score' | 'progress' | 'category' | 'session' | 'annotation';
+/** Small synced settings, e.g. the GitHub token that starts recognition. */
+export type Config = SyncFields & { value: Record<string, unknown> };
+
+export type RecordKind = 'score' | 'progress' | 'category' | 'session' | 'annotation' | 'config';

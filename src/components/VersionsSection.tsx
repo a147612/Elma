@@ -42,7 +42,9 @@ export function VersionsSection({ score, onNavigate }: { score: Score; onNavigat
       <div className="versions__make">
         <span style={{ fontSize: 14, fontWeight: 500 }}>整首簡化</span>
         <span className="hint" style={{ lineHeight: 1.6 }}>
-          另存一份「簡單版」，原譜不會被改掉。用修正帶遮掉不彈的音（例如和弦裡的音），再用手寫筆寫上簡單的彈法。
+          {score.music
+            ? '一次隱藏全部和音、只留旋律與低音。會另存為「簡單版」，原譜不會被改掉。'
+            : '另存一份「簡單版」，原譜不會被改掉。用修正帶遮掉不彈的音（例如和弦裡的音），再用手寫筆寫上簡單的彈法。'}
         </span>
         <button className="btn btn--primary btn--small" onClick={() => setCreating(true)}>
           <IconCopy size={16} /> 建立簡單版
@@ -53,19 +55,21 @@ export function VersionsSection({ score, onNavigate }: { score: Score; onNavigat
   );
 }
 
-function CreateVersionSheet({ score, from, onClose, onDone }: { score: Score; from: Score; onClose: () => void; onDone?: () => void }) {
+export function CreateVersionSheet({ score, from, onClose, onDone }: { score: Score; from: Score; onClose: () => void; onDone?: () => void }) {
   const [title, setTitle] = useState(versionTitle(score.title));
   const [withNotes, setWithNotes] = useState(true);
+  const playable = !!from.music;
+  const [simplify, setSimplify] = useState(playable);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const make = async () => {
     setBusy(true);
     try {
-      const copy = await createVersion(from, title, withNotes);
+      const copy = await createVersion(from, title, withNotes, playable && simplify);
       toast('已建立簡單版。原譜沒有改動。');
       onClose();
       onDone?.();
-      navigate(`/score/${copy.id}?annotate=cover`, { replace: true });
+      navigate(playable ? `/score/${copy.id}?edit=1` : `/score/${copy.id}?annotate=cover`, { replace: true });
     } catch (e) {
       toast((e as Error).message);
       setBusy(false);
@@ -99,11 +103,21 @@ function CreateVersionSheet({ score, from, onClose, onDone }: { score: Score; fr
           </span>
           <Switch label="一起複製標註" checked={withNotes} onChange={setWithNotes} />
         </div>
+        {playable && (
+          <div className="settings-row">
+            <span>
+              自動簡化
+              <span className="hint">隱藏和音，只留旋律（最高音）與低音</span>
+            </span>
+            <Switch label="自動簡化" checked={simplify} onChange={setSimplify} />
+          </div>
+        )}
       </div>
       <p className="sub" style={{ margin: 0, fontSize: 13, lineHeight: 1.7 }}>
-        簡單版是另一份琴譜，可以有自己的難度、標註和練習紀錄。建好後會直接打開「修正帶」，把不彈的音遮掉就好。
-        <br />
-        等第三階段把琴譜辨識成五線譜資料後，就能一鍵隱藏和音、只留旋律與低音。
+        簡單版是另一份琴譜，可以有自己的難度、標註和練習紀錄。
+        {playable
+          ? '建好後會打開「編輯音符」：被隱藏的音會淡淡地顯示，點一下可以再加回來。'
+          : '建好後會直接打開「修正帶」，把不彈的音遮掉就好。'}
       </p>
     </Sheet>
   );

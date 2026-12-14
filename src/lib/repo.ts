@@ -45,7 +45,7 @@ export async function localBlob(id: string): Promise<Blob | undefined> {
   return (await db.files.get(id))?.blob;
 }
 
-async function queueRemoteDelete(ids: string[]) {
+export async function queueRemoteDelete(ids: string[]) {
   if (!ids.length) return;
   const cur = (await getMeta<string[]>('pendingFileDeletes')) ?? [];
   await setMeta('pendingFileDeletes', [...new Set([...cur, ...ids])]);
@@ -115,7 +115,7 @@ export async function updateScore(id: string, patch: Partial<Score>): Promise<vo
 export async function deleteScore(id: string): Promise<void> {
   const s = await db.scores.get(id);
   if (!s) return;
-  const fileIds = [...s.files.map((f) => f.id), ...(s.thumbId ? [s.thumbId] : [])];
+  const fileIds = [...s.files.map((f) => f.id), ...(s.thumbId ? [s.thumbId] : []), ...(s.music ? [s.music.file.id, s.music.original.id] : [])];
   await db.transaction('rw', [db.scores, db.files, db.progress, db.meta, db.annotations], async () => {
     await db.scores.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
     await db.files.bulkDelete(fileIds);
@@ -150,7 +150,7 @@ export async function savePage(scoreId: string, page: number): Promise<void> {
 /** Change per-score reading state, keeping everything else in the record. */
 export async function updateProgress(
   scoreId: string,
-  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro'>>,
+  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'lastMeasure'>>,
 ): Promise<void> {
   const cur = await db.progress.get(scoreId);
   const now = stamp();
@@ -299,3 +299,18 @@ export async function addSession(scoreId: string, startedAt: number, durationSec
   await db.sessions.put(s);
   changed();
 }
+
+// ---- config ------------------------------------------------------------------------
+
+export async function getConfig<T extends Record<string, unknown>>(id: string): Promise<T | null> {
+  const c = await db.configs.get(id);
+  return c && !c.deleted ? (c.value as T) : null;
+}
+
+export async function setConfig(id: string, value: Record<string, unknown> | null): Promise<void> {
+  const now = stamp();
+  await db.configs.put({ id, value: value ?? {}, updatedAt: now, deleted: value ? 0 : 1, dirty: 1 });
+  changed();
+}
+
+export { changed as notifyLocalChange };
