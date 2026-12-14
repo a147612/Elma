@@ -1,0 +1,255 @@
+import {
+  addChordTone,
+  addControl,
+  deleteNote,
+  fillLyrics,
+  removeControl,
+  removeLayer,
+  restToNote,
+  setAccidental,
+  setControlText,
+  setDuration,
+  setLyric,
+  setPitch,
+  splitLyrics,
+  tieFrom,
+  toggleHidden,
+  toggleJump,
+  toggleRepeat,
+  toggleTie,
+  isHidden,
+  type ControlKind,
+  type Dur,
+} from '../lib/music/edit';
+import { idOf, MeiDoc } from '../lib/music/mei';
+import { jumpOf, type Jump } from '../lib/music/unfold';
+import { findMeasure, parsePitch, pitchName } from './musicText';
+
+// The edits Claude can make to a playable score. They are the same functions
+// the app's 編輯音符 panel uses (src/lib/music/edit.ts), so a fix made here
+// looks and plays exactly like one made by hand.
+
+export type EditOp = {
+  op: string;
+  id?: string;
+  measure?: string | number;
+  pitch?: string;
+  accidental?: string;
+  dur?: string;
+  dots?: number;
+  verse?: number;
+  text?: string;
+  on?: boolean;
+  side?: string;
+  kind?: string;
+  form?: string;
+  bpm?: number;
+  dir?: string;
+  staff?: number;
+  voice?: number;
+};
+
+export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (notes, chords, rests, marks, measures).
+- pitch {id, pitch}: set a note to a sounding pitch like "Eb5", "F#4", "C4" (accidental written only if the key/bar does not already give it)
+- accidental {id, accidental: "sharp"|"flat"|"natural"|"none"}: written accidental on a note
+- duration {id, dur: "1"|"2"|"4"|"8"|"16"|"32", dots?: 0-2}: length of a note, chord or rest
+- delete {id}: a note (in a chord: just that note; alone: becomes a rest), a rest (becomes invisible space), or a mark (chord name, slur, dynamic, …)
+- add_note {id, pitch}: add a pitch to this note's chord (makes a chord if needed)
+- rest_to_note {id, pitch}: turn a rest into a note of the same length
+- tie {id, on: true|false}: tie a note to the same pitch in the next event of its voice, or remove its tie
+- lyric {id, verse, text}: one syllable under a note/chord ("" removes it)
+- lyrics_from {id, verse, text}: paste a phrase from this note on, one syllable per note (kana split per mora, Latin words kept whole, "-" splits words)
+- hide / show {id}: hide a note (kept in the file, not shown or played) or show it again
+- mark {id, kind: "dynam"|"hairpin"|"dir"|"tempo"|"fermata"|"pedal", text?, form?: "cres"|"dim", bpm?, dir?: "down"|"up"}: add a mark at a note
+- text {id, text}: change the words of a chord name, dynamic, direction or tempo mark
+- repeat {measure, side: "start"|"end", on}: repeat barline
+- jump {measure, kind: "segno"|"coda"|"tocoda"|"ds"|"dc"|"fine", on}: D.S./Coda marks (segno, coda at the start of the measure; To Coda, D.S., D.C., Fine at its end)
+- remove_voice {measure, staff: 1|2, voice: 2…}: delete a whole extra voice in one staff of one measure`;
+
+const ACCID: Record<string, 's' | 'f' | 'n' | null> = { sharp: 's', '#': 's', flat: 'f', b: 'f', natural: 'n', none: null };
+const DURS = ['1', '2', '4', '8', '16', '32'];
+const JUMPS: Jump[] = ['segno', 'coda', 'tocoda', 'ds', 'dc', 'fine'];
+
+function needId(o: EditOp): string {
+  if (!o.id) throw new Error(`${o.op}: needs id`);
+  return String(o.id).replace(/^#/, '');
+}
+
+function measureId(doc: MeiDoc, o: EditOp): string {
+  if (o.measure === undefined || o.measure === null || o.measure === '') throw new Error(`${o.op}: needs measure`);
+  return idOf(findMeasure(doc, o.measure));
+}
+
+/** Apply one edit. Returns a short description of what changed. */
+export function applyEdit(doc: MeiDoc, o: EditOp): string {
+  switch (o.op) {
+    case 'pitch': {
+      const id = needId(o);
+      const p = parsePitch(o.pitch ?? '');
+      setPitch(doc, id, p.pname, p.oct, p.alter);
+      return `${id} → ${pitchName(doc, doc.el(id)!)}`;
+    }
+    case 'accidental': {
+      const id = needId(o);
+      const key = (o.accidental ?? '').toLowerCase();
+      if (!(key in ACCID)) throw new Error('accidental: sharp, flat, natural or none');
+      setAccidental(doc, id, ACCID[key]);
+      return `${id} → ${pitchName(doc, doc.el(id)!)}`;
+    }
+    case 'duration': {
+      const id = needId(o);
+      const dur = String(o.dur ?? '');
+      if (!DURS.includes(dur)) throw new Error('duration: dur must be 1, 2, 4, 8, 16 or 32');
+      const dots = Math.max(0, Math.min(2, Number(o.dots ?? 0)));
+      setDuration(doc, id, dur as Dur, dots);
+      return `${id} → ${dur}${'.'.repeat(dots)}`;
+    }
+    case 'delete': {
+      const id = needId(o);
+      const el = doc.el(id);
+      if (!el) throw new Error(`No element ${id}`);
+      if (['note', 'rest', 'mRest'].includes(el.localName)) {
+        const r = deleteNote(doc, id);
+        return `deleted ${id}${r.select ? ` (now ${r.select})` : ''}`;
+      }
+      if (el.localName === 'chord') {
+        // The whole chord becomes a rest: delete its notes one by one.
+        const notes = doc.chordNotes(el).map(idOf);
+        let last = '';
+        for (const n of notes) last = deleteNote(doc, n).select ?? last;
+        return `deleted chord ${id}${last ? ` (now ${last})` : ''}`;
+      }
+      if (el.parentElement?.localName === 'measure' && !['staff'].includes(el.localName)) {
+        removeControl(doc, id);
+        return `deleted ${el.localName} ${id}`;
+      }
+      throw new Error(`Cannot delete a ${el.localName}`);
+    }
+    case 'add_note': {
+      const id = needId(o);
+      const p = parsePitch(o.pitch ?? '');
+      const r = addChordTone(doc, id, 2);
+      const added = r.select!;
+      setPitch(doc, added, p.pname, p.oct, p.alter);
+      return `added ${pitchName(doc, doc.el(added)!)} (${added}) to the chord`;
+    }
+    case 'rest_to_note': {
+      const id = needId(o);
+      const p = parsePitch(o.pitch ?? '');
+      const r = restToNote(doc, id);
+      const note = r.select!;
+      setPitch(doc, note, p.pname, p.oct, p.alter);
+      return `rest ${id} → ${pitchName(doc, doc.el(note)!)} (${note})`;
+    }
+    case 'tie': {
+      const id = needId(o);
+      const has = !!tieFrom(doc, id) || ['i', 'm'].includes(doc.el(id)?.getAttribute('tie') ?? '');
+      const want = o.on !== false;
+      if (has === want) return `${id}: tie already ${want ? 'on' : 'off'}`;
+      if (!want && !tieFrom(doc, id)) {
+        // A tie written as @tie on the note.
+        const el = doc.el(id)!;
+        el.removeAttribute('tie');
+        return `${id}: tie removed`;
+      }
+      toggleTie(doc, id);
+      return `${id}: tie ${want ? 'added' : 'removed'}`;
+    }
+    case 'lyric': {
+      const id = needId(o);
+      setLyric(doc, id, Number(o.verse ?? 1), o.text ?? '');
+      return `${id} verse ${o.verse ?? 1}: "${o.text ?? ''}"`;
+    }
+    case 'lyrics_from': {
+      const id = needId(o);
+      const syl = splitLyrics(o.text ?? '');
+      if (!syl.length) throw new Error('lyrics_from: no syllables in text');
+      const r = fillLyrics(doc, id, Number(o.verse ?? 1), syl);
+      return `verse ${o.verse ?? 1}: ${syl.length} syllables from ${id} (last on ${r.select})`;
+    }
+    case 'hide':
+    case 'show': {
+      const id = needId(o);
+      const el = doc.el(id);
+      if (!el || el.localName !== 'note') throw new Error(`${o.op}: id must be a note`);
+      if (isHidden(el) !== (o.op === 'hide')) toggleHidden(doc, id);
+      return `${id} ${o.op === 'hide' ? 'hidden' : 'shown'}`;
+    }
+    case 'mark': {
+      const id = needId(o);
+      let c: ControlKind;
+      switch (o.kind) {
+        case 'dynam':
+          if (!o.text) throw new Error('mark dynam: text like p, mf, ff');
+          c = { kind: 'dynam', text: o.text };
+          break;
+        case 'hairpin':
+          c = { kind: 'hairpin', form: o.form === 'dim' ? 'dim' : 'cres' };
+          break;
+        case 'dir':
+          if (!o.text) throw new Error('mark dir: text');
+          c = { kind: 'dir', text: o.text };
+          break;
+        case 'tempo':
+          c = { kind: 'tempo', text: o.text ?? '', bpm: o.bpm ?? null };
+          break;
+        case 'fermata':
+          c = { kind: 'fermata' };
+          break;
+        case 'pedal':
+          c = { kind: 'pedal', dir: o.dir === 'up' ? 'up' : 'down' };
+          break;
+        default:
+          throw new Error('mark: kind must be dynam, hairpin, dir, tempo, fermata or pedal');
+      }
+      const r = addControl(doc, id, c);
+      return `added ${o.kind} (${r.select})`;
+    }
+    case 'text': {
+      const id = needId(o);
+      setControlText(doc, id, o.text ?? '');
+      return `${id}: "${o.text ?? ''}"`;
+    }
+    case 'repeat': {
+      const mid = measureId(doc, o);
+      const side = o.side === 'start' ? 'start' : o.side === 'end' ? 'end' : null;
+      if (!side) throw new Error('repeat: side start or end');
+      const m = doc.el(mid)!;
+      const attr = side === 'start' ? 'left' : 'right';
+      const has = [side === 'start' ? 'rptstart' : 'rptend', 'rptboth'].includes(m.getAttribute(attr) ?? '');
+      const want = o.on !== false;
+      if (has !== want) toggleRepeat(doc, mid, side);
+      return `m${m.getAttribute('n')}: repeat ${side} ${want ? 'on' : 'off'}`;
+    }
+    case 'jump': {
+      const mid = measureId(doc, o);
+      const kind = o.kind as Jump;
+      if (!JUMPS.includes(kind)) throw new Error('jump: kind segno, coda, tocoda, ds, dc or fine');
+      const m = doc.el(mid)!;
+      const has = Array.from(m.children).some((c) => jumpOf(c) === kind);
+      const want = o.on !== false;
+      if (has !== want) toggleJump(doc, mid, kind);
+      return `m${m.getAttribute('n')}: ${kind} ${want ? 'on' : 'off'}`;
+    }
+    case 'remove_voice': {
+      const mid = measureId(doc, o);
+      removeLayer(doc, mid, Number(o.staff ?? 1), Number(o.voice ?? 2));
+      return `m${doc.el(mid)?.getAttribute('n')}: removed voice ${o.voice ?? 2} of staff ${o.staff ?? 1}`;
+    }
+    default:
+      throw new Error(`Unknown op "${o.op}"`);
+  }
+}
+
+/** Apply edits in order; all or nothing. */
+export function applyEdits(doc: MeiDoc, ops: EditOp[]): string[] {
+  const out: string[] = [];
+  ops.forEach((o, i) => {
+    try {
+      out.push(applyEdit(doc, o));
+    } catch (e) {
+      throw new Error(`Edit ${i + 1} (${o.op}) failed: ${(e as Error).message}. Nothing was saved.`);
+    }
+  });
+  return out;
+}

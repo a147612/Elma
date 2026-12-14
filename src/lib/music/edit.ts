@@ -118,6 +118,29 @@ export function stepPitch(doc: MeiDoc, id: string, dir: 1 | -1): EditResult {
   });
 }
 
+/**
+ * Set a note to an exact pitch. The accidental is written only when the key
+ * and the bar would not give it already (`alter`: −2 … 2).
+ */
+export function setPitch(doc: MeiDoc, id: string, pname: string, oct: number, alter: number): EditResult {
+  const note = need(doc, id);
+  if (note.localName !== 'note') throw new Error('先選一個音符');
+  const step = pname.toLowerCase();
+  if (stepIndex(step) < 0 || !Number.isInteger(oct) || oct < 0 || oct > 9 || ![-2, -1, 0, 1, 2].includes(alter)) throw new Error('音高不對');
+  return new Editor(doc).run('改音高', [note], () => {
+    note.setAttribute('pname', step);
+    note.setAttribute('oct', String(oct));
+    clearAccid(note);
+    const implied = doc.impliedAlter(note);
+    if (implied === alter) {
+      if (alter !== 0) note.setAttribute('accid.ges', alterAccid(alter));
+    } else {
+      note.appendChild(doc.create('accid', { accid: alterAccid(alter) }));
+    }
+    return id;
+  });
+}
+
 /** Written accidental: 's' ♯, 'f' ♭, 'n' ♮, or null to follow the key again. */
 export function setAccidental(doc: MeiDoc, id: string, accid: 's' | 'f' | 'n' | null): EditResult {
   const note = need(doc, id);
@@ -363,6 +386,45 @@ export function removeControl(doc: MeiDoc, id: string): EditResult {
   const ctl = need(doc, id);
   return new Editor(doc).run('刪除記號', [ctl], () => {
     ctl.parentNode!.removeChild(ctl);
+    return null;
+  });
+}
+
+/** Change the words of a text mark (chord name, dynamic, direction, tempo). */
+export function setControlText(doc: MeiDoc, id: string, text: string): EditResult {
+  const ctl = need(doc, id);
+  if (!['harm', 'dir', 'dynam', 'tempo', 'reh'].includes(ctl.localName)) throw new Error('這個記號沒有文字可以改');
+  return new Editor(doc).run('改文字', [ctl], () => {
+    // Keep a <rend> wrapper (fonts, alignment) if there is one.
+    const rend = Array.from(ctl.children).find((c) => c.localName === 'rend');
+    const target = rend ?? ctl;
+    while (target.firstChild) target.removeChild(target.firstChild);
+    target.textContent = text;
+    if (ctl.localName === 'dynam') {
+      if (DYNAMIC_VELOCITY[text]) ctl.setAttribute('val', String(DYNAMIC_VELOCITY[text]));
+      else ctl.removeAttribute('val');
+    }
+    return id;
+  });
+}
+
+/**
+ * Remove one voice (layer) of a staff in a measure, e.g. a second voice that
+ * recognition invented. Marks attached to its notes go with it.
+ */
+export function removeLayer(doc: MeiDoc, measureId: string, staffN: number, layerN: number): EditResult {
+  const m = need(doc, measureId);
+  if (m.localName !== 'measure') throw new Error('找不到這個小節');
+  const staff = Array.from(m.children).find((c) => c.localName === 'staff' && Number(c.getAttribute('n') ?? 1) === staffN);
+  const layers = staff ? Array.from(staff.children).filter((c) => c.localName === 'layer') : [];
+  const layer = layers.find((l) => Number(l.getAttribute('n') ?? 1) === layerN);
+  if (!staff || !layer) throw new Error('這個小節沒有這個聲部');
+  if (layers.length < 2) throw new Error('這是這一行唯一的聲部，不能整個刪掉');
+  const ids = [layer, ...Array.from(layer.getElementsByTagName('*'))].map(idOf).filter(Boolean);
+  const refs = measuresReferencing(doc, ids);
+  return new Editor(doc).run('刪除聲部', [m, ...refs], () => {
+    for (const id of ids) for (const c of doc.referencing(id)) c.parentNode?.removeChild(c);
+    staff.removeChild(layer);
     return null;
   });
 }

@@ -1,4 +1,4 @@
-import { gunzipSync, gzipSync, strFromU8, strToU8, unzipSync } from 'fflate';
+import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
 import { db } from '../db';
 import { createScore, emptyScoreInput, putFile, queueRemoteDelete, updateScore } from '../repo';
 import { getBlob } from '../sync/sync';
@@ -6,6 +6,7 @@ import type { KeySig, Score, ScoreMusic } from '../types';
 import { MeiDoc } from './mei';
 import { verovio } from './verovio';
 import { musicXmlText } from './musicxml';
+export { pickMovement } from './musicxml';
 
 // Reading and writing the playable version of a score.
 
@@ -48,26 +49,6 @@ export async function saveMei(scoreId: string, text: string, fixesAdded: number)
 /** MusicXML text or .mxl bytes from a file. */
 export async function readMusicXml(blob: Blob): Promise<{ text?: string; zip?: ArrayBuffer }> {
   return { text: musicXmlText(await blob.arrayBuffer()) };
-}
-
-/** Several .mxl movements (Audiveris splits some books): keep the longest. */
-export function pickMovement(mxls: Uint8Array[]): Uint8Array {
-  let best = mxls[0];
-  let bestNotes = -1;
-  for (const m of mxls) {
-    try {
-      const files = unzipSync(m);
-      const xml = Object.entries(files).find(([n]) => /\.(xml|musicxml)$/i.test(n) && !n.startsWith('META-INF'));
-      const notes = xml ? (strFromU8(xml[1]).match(/<note[\s>]/g)?.length ?? 0) : 0;
-      if (notes > bestNotes) {
-        best = m;
-        bestNotes = notes;
-      }
-    } catch {
-      /* not a zip */
-    }
-  }
-  return best;
 }
 
 export type MusicMeta = { title: string; composer: string; key: KeySig; timeSig: string | null; tempo: number | null; measures: number; notes: number };

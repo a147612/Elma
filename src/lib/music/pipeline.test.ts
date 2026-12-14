@@ -451,4 +451,40 @@ describe('printing on A4', () => {
     expect(shown).toHaveLength(1);
     expect((shown[0] as { x: number }).x).toBeCloseTo(first.x + first.sp, 0);
   });
+
+  it('places suggested fingering by its note and key points over measure ranges', () => {
+    const src = new MeiDoc(mei);
+    const r = v.load({ mei: widenCjk(viewCopy(src, { showHidden: false, lyrics: true })), options: PRINT_OPTIONS, transpose: '', withPitches: false, returnMei: false });
+    expect(r.pages).toBe(1);
+    const div = document.createElement('div');
+    div.innerHTML = v.page({ n: 1 });
+    const { boxes } = measureBoxes(div);
+    const m1 = boxes[0];
+    expect(m1.staves).toHaveLength(2);
+    const staffNotes = (n: string) => src.measures()[0].querySelector(`staff[n="${n}"]`)!.getElementsByTagName('note');
+    const rh = idOf(staffNotes('1')[0]);
+    const lh = idOf(staffNotes('2')[0]);
+    expect(m1.notes?.[rh]).toBeDefined();
+    expect(m1.notes?.[lh]?.staff).toBe(1);
+    const items = [
+      { id: 'f1', u: 1, t: 'finger', x: 0, y: 0, text: '1', size: 1.8, m: m1.id, n: rh, s: 1, by: 'elma' },
+      { id: 'f2', u: 1, t: 'finger', x: 0, y: 0, text: '5', size: 1.8, m: m1.id, n: lh, s: 1, by: 'elma' },
+      { id: 'k1', u: 1, t: 'box', x: 0, y: 0, w: 0, h: 0, color: 'green', label: '換氣', m: m1.id, ms: boxes.slice(0, 3).map((b) => b.id), s: 1, by: 'elma' },
+    ] as unknown as AnnotItem[];
+    const shown = toPage(items, boxes) as unknown as { id: string; x: number; y: number; w?: number; h?: number }[];
+    const f1 = shown.find((i) => i.id === 'f1')!;
+    const f2 = shown.find((i) => i.id === 'f2')!;
+    // Verovio's page margin is added back for marks placed from the music.
+    expect(m1.ox).toBeGreaterThan(0);
+    expect(f1.x).toBeCloseTo(m1.notes![rh].x + m1.ox!, 0);
+    expect(f1.y).toBeLessThan(m1.staves![0].top + m1.oy!);
+    expect(f2.y).toBeGreaterThan(m1.staves![1].bottom + m1.oy!);
+    const parts = shown.filter((i) => i.id.startsWith('k1'));
+    expect(parts.length).toBeGreaterThanOrEqual(1);
+    const k = parts[0];
+    expect(k.id).toBe('k1');
+    expect(k.x).toBeLessThan(m1.x + m1.ox!);
+    expect(k.x).toBeGreaterThan(m1.x + m1.ox! - m1.sp);
+    expect(k.x + k.w!).toBeGreaterThan(boxes[Math.min(2, boxes.length - 1)].x);
+  });
 });

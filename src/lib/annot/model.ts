@@ -16,9 +16,12 @@ export const LAYER_LABEL: Record<AnnotLayer, string> = {
   highlight: '重點',
   pen: '手寫',
   cover: '修正帶',
+  suggest: 'エルマ 建議',
 };
 
 export function layerOf(item: AnnotItem): AnnotLayer {
+  // Suggestions from Claude stay in their own layer until Luke accepts them.
+  if (item.s) return 'suggest';
   switch (item.t) {
     case 'finger':
       return 'fingering';

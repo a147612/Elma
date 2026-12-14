@@ -1,0 +1,346 @@
+import { scoreSummary } from './describe';
+import { applyEdits, EDIT_OPS_DOC, type EditOp } from './edits';
+import { importScore, metaPatch, prepareUpload, type Meta } from './importer';
+import { Library } from './library';
+import { measureList, measuresText, musicSummary } from './musicText';
+import { checkRecognition, startRecognition } from './omr';
+import { addSuggestions, listSuggestions, removeSuggestions, type SuggestionIn } from './suggest';
+import type { Backend } from './backend';
+
+// The tools Claude sees. Descriptions are written for Claude; results are
+// short plain text with ids Claude can use in the next call.
+
+type Json = Record<string, unknown>;
+export type ToolResult = { text: string; isError?: boolean };
+export type Tool = {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Json;
+  annotations?: Json;
+  run: (lib: Library, args: Json) => Promise<string>;
+};
+
+const scoreId = { type: 'string', description: 'Score id (from list_scores).' };
+
+const META_PROPS: Json = {
+  title: { type: 'string', description: 'Song title as printed (Japanese titles in Japanese).' },
+  reading: { type: 'string', description: 'Reading for search: hiragana or romaji of the title, e.g. "はるどろぼう".' },
+  composer: { type: 'string' },
+  arranger: { type: 'string' },
+  origin: { type: 'string', description: 'Where it is from: anime, album, game…' },
+  difficulty: { type: ['integer', 'null'], minimum: 1, maximum: 5, description: '1 (easiest) – 5 (hardest) for a hobby pianist.' },
+  key: { type: ['string', 'null'], description: 'Key, e.g. "Eb major", "C minor", "F#m".' },
+  time_sig: { type: ['string', 'null'], description: 'e.g. "4/4", "6/8".' },
+  tempo: { type: ['number', 'null'], description: 'Quarter-note BPM.' },
+  status: { type: ['string', 'null'], enum: ['want', 'learning', 'learned', null], description: '想練 / 練習中 / 已會.' },
+  favorite: { type: 'boolean' },
+  tags: { type: 'array', items: { type: 'string' } },
+  categories: { type: 'array', items: { type: 'string' }, description: 'Category names (分類). Existing names are matched; new names are created. Replaces the score’s categories.' },
+  notes: { type: 'string', description: 'Free notes shown in 琴譜資訊.' },
+};
+
+function str(a: Json, k: string): string {
+  const v = a[k];
+  if (typeof v !== 'string' || !v.trim()) throw new Error(`${k} is required`);
+  return v.trim();
+}
+
+export const TOOLS: Tool[] = [
+  {
+    name: 'list_scores',
+    title: 'List scores',
+    description: 'List the scores in Luke’s エルマ library (sheet-music app), newest first. Optional query matches title, reading, composer, tags or category.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 } } },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      const [scores, cats] = await Promise.all([lib.scores(), lib.categories()]);
+      const catName = new Map(cats.map((c) => [c.id, c.name]));
+      const q = typeof a.query === 'string' ? a.query.trim().toLowerCase() : '';
+      const list = scores
+        .filter((s) => {
+          if (!q) return true;
+          const hay = [s.title, s.reading, s.composer, s.arranger, s.origin, ...(s.tags ?? []), ...(s.categoryIds ?? []).map((id) => catName.get(id) ?? '')].join(' ').toLowerCase();
+          return hay.includes(q);
+        })
+        .sort((x, y) => (y.createdAt ?? 0) - (x.createdAt ?? 0))
+        .slice(0, Number(a.limit ?? 50));
+      if (!list.length) return q ? `No score matches "${q}".` : 'The library is empty.';
+      const lines = list.map((s) => {
+        const play = s.music ? `playable ${s.music.measures ?? '?'} measures, ${s.music.fixes} fixes` : s.omr?.status === 'running' ? 'recognising…' : s.omr?.status === 'failed' ? 'recognition failed' : 'picture only';
+        const cs = (s.categoryIds ?? []).map((id) => catName.get(id)).filter(Boolean).join('/');
+        return `- ${s.title}${s.composer ? ` — ${s.composer}` : ''} [${s.source}, ${s.pageCount}p, ${play}${s.difficulty ? `, ★${s.difficulty}` : ''}${cs ? `, ${cs}` : ''}] id ${s.id}`;
+      });
+      return [`${list.length} of ${scores.length} scores. Categories: ${cats.map((c) => c.name).join(', ') || 'none'}`, ...lines].join('\n');
+    },
+  },
+  {
+    name: 'get_score',
+    title: 'Score details',
+    description: 'Everything about one score: its info fields, categories, recognition status, and for playable scores a summary (measures, staves, key, meter, tempo, lyric verses, repeats, D.S./Coda jumps, play order) plus counts of エルマ 建議.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId }, required: ['score_id'] },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      const { score } = await lib.score(id);
+      const cats = await lib.categories();
+      let music = '';
+      if (score.music) {
+        try {
+          const { doc } = await lib.loadDoc(id);
+          music = musicSummary(doc);
+        } catch (e) {
+          music = `(could not read the playable score: ${(e as Error).message})`;
+        }
+      }
+      const { rec } = await lib.annotations(id, 0);
+      const sugg = (rec?.items ?? []).filter((i) => !i.del && i.by === 'elma');
+      return scoreSummary(score, cats, music, sugg.filter((i) => i.s).length, sugg.filter((i) => !i.s).length);
+    },
+  },
+  {
+    name: 'update_score',
+    title: 'Update score info',
+    description: 'Fill in or change a score’s info (title, reading, composer, arranger, origin, difficulty, key, time signature, tempo, status, favorite, tags, categories, notes). Only the fields given change.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId, ...META_PROPS }, required: ['score_id'] },
+    annotations: { idempotentHint: true },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      await lib.score(id);
+      const { patch, created } = await metaPatch(lib, a as Meta);
+      if (!Object.keys(patch).length) return 'Nothing to change.';
+      const s = await lib.patchScore(id, patch);
+      return `Updated “${s.title}”: ${Object.keys(patch).join(', ')}.${created.length ? ` New categories: ${created.join(', ')}.` : ''}`;
+    },
+  },
+  {
+    name: 'read_music',
+    title: 'Read notation',
+    description:
+      'Read the recognised notation of a playable score, measure by measure, to check it against the original sheet. Each measure lists, per staff (RH/LH) and voice, its events in order: pitch/duration (sounding pitch; * = accidental printed; ~ = tied to the next note; [..] = chord), each with its id in (), lyrics as 「verse:syllable」, then marks (chord names, dynamics, slurs, pedal, jumps). ⚠ flags a voice whose beats do not add up to the meter. At most 24 measures per call.',
+    inputSchema: {
+      type: 'object',
+      properties: { score_id: scoreId, from_measure: { type: ['integer', 'string'], description: 'Measure number to start at (default 1).' }, to_measure: { type: ['integer', 'string'], description: 'Last measure (default from + 11).' } },
+      required: ['score_id'],
+    },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      const { doc } = await lib.loadDoc(str(a, 'score_id'));
+      const list = measureList(doc);
+      const idx = (v: unknown, dflt: number) => {
+        if (v === undefined || v === null || v === '') return dflt;
+        const i = list.findIndex((m) => m.n === String(v).trim());
+        if (i < 0) throw new Error(`No measure ${v} (measures run ${list[0]?.n}–${list[list.length - 1]?.n})`);
+        return i;
+      };
+      const from = idx(a.from_measure, 0);
+      const to = Math.min(idx(a.to_measure, Math.min(from + 11, list.length - 1)), from + 23);
+      const more = to < list.length - 1 ? `\n(next: from_measure ${list[to + 1].n}; last is ${list[list.length - 1].n})` : '';
+      return measuresText(doc, from, to) + more;
+    },
+  },
+  {
+    name: 'edit_music',
+    title: 'Fix notation',
+    description: `Fix recognition mistakes in a playable score: the same edits as エルマ's 編輯音符 panel. Edits apply in order and are saved together as one new version (all or nothing); the score's 已修 count goes up by the number of edits. Luke can still undo everything with 還原成辨識時的樣子. Read the measures first; ids change for notes you delete or create.\n${EDIT_OPS_DOC}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        score_id: scoreId,
+        edits: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['pitch', 'accidental', 'duration', 'delete', 'add_note', 'rest_to_note', 'tie', 'lyric', 'lyrics_from', 'hide', 'show', 'mark', 'text', 'repeat', 'jump', 'remove_voice'] },
+              id: { type: 'string' },
+              measure: { type: ['integer', 'string'] },
+              pitch: { type: 'string' },
+              accidental: { type: 'string' },
+              dur: { type: 'string' },
+              dots: { type: 'integer' },
+              verse: { type: 'integer' },
+              text: { type: 'string' },
+              on: { type: 'boolean' },
+              side: { type: 'string' },
+              kind: { type: 'string' },
+              form: { type: 'string' },
+              bpm: { type: 'number' },
+              dir: { type: 'string' },
+              staff: { type: 'integer' },
+              voice: { type: 'integer' },
+            },
+            required: ['op'],
+          },
+        },
+      },
+      required: ['score_id', 'edits'],
+    },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      const ops = a.edits as EditOp[];
+      if (!Array.isArray(ops) || !ops.length) throw new Error('edits is required');
+      const { score, row, doc } = await lib.loadDoc(id);
+      const done = applyEdits(doc, ops);
+      const saved = await lib.saveMei(score, row, doc.toString(), ops.length);
+      return `Saved ${ops.length} edit${ops.length > 1 ? 's' : ''} to “${score.title}” (已修 ${saved.music!.fixes}). The app picks it up on its next sync.\n${done.map((d) => `- ${d}`).join('\n')}`;
+    },
+  },
+  {
+    name: 'recognize_score',
+    title: 'Recognise score (OMR)',
+    description:
+      'Turn a PDF or photographed score into playable notation (樂譜辨識), or recognise it again with the latest recogniser. Runs Audiveris on GitHub Actions (2–4 minutes). Re-recognising replaces the current notation and drops every fix made since. Then call check_recognition.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId }, required: ['score_id'] },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      const { score } = await lib.score(id);
+      await startRecognition(lib, id);
+      return `Started recognising “${score.title}”${score.music ? ` (its ${score.music.fixes} fixes will be replaced)` : ''}. It takes about 2–4 minutes; call check_recognition with wait_seconds 45 until it is done.`;
+    },
+  },
+  {
+    name: 'check_recognition',
+    title: 'Check recognition',
+    description: 'Status of a score’s recognition. When the result is ready it is attached to the score (key, meter, tempo and composer are filled in if empty). wait_seconds (0–50) keeps checking that long before answering.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId, wait_seconds: { type: 'integer', minimum: 0, maximum: 50 } }, required: ['score_id'] },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      const wait = Math.max(0, Math.min(50, Number(a.wait_seconds ?? 0))) * 1000;
+      const r = await checkRecognition(lib, id, wait);
+      switch (r.state) {
+        case 'none':
+          return 'No recognition has been run for this score.';
+        case 'running':
+          return `Still recognising (${r.seconds} s so far; usually 120–240 s). Check again.`;
+        case 'failed':
+          return `Recognition failed: ${r.error}`;
+        case 'done':
+          return `Recognised: ${r.measures} measures, now playable.${r.filled.length ? ` Filled in ${r.filled.join(', ')}.` : ''}${r.textless ? ' Lyrics and text were not recognised this time.' : ''} Use get_score and read_music to check it.`;
+      }
+    },
+  },
+  {
+    name: 'prepare_upload',
+    title: 'Prepare file upload',
+    description:
+      'Step 1 of importing a new score from files you have (PDF, or page photos JPEG/PNG/WebP in page order). Returns one signed upload URL per file, valid for 2 hours. Upload each file with an HTTP PUT of the raw bytes, e.g. curl -X PUT -H "Content-Type: application/pdf" --data-binary @score.pdf "<url>". Then call import_score with the upload id.',
+    inputSchema: { type: 'object', properties: { files: { type: 'array', minItems: 1, maxItems: 40, items: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } }, required: ['files'] },
+    async run(lib, a) {
+      const r = await prepareUpload(lib, (a.files as { name: string }[]) ?? []);
+      return [`upload id: ${r.upload}`, ...r.urls.map((u) => `${u.name}: ${u.url}`)].join('\n');
+    },
+  },
+  {
+    name: 'import_score',
+    title: 'Import score',
+    description:
+      'Add a new score to the library from files uploaded with prepare_upload (upload) or from an https link to a PDF/image (url), with its info. Recognition (OMR) starts right away unless recognize is false; then use check_recognition. Fill in what you can read on the sheet: title, composer, arranger, origin, difficulty, categories.',
+    inputSchema: {
+      type: 'object',
+      properties: { upload: { type: 'string', description: 'Upload id from prepare_upload.' }, url: { type: 'string', description: 'https link to a PDF or image.' }, recognize: { type: 'boolean' }, ...META_PROPS },
+    },
+    async run(lib, a) {
+      const score = await importScore(lib, a as Meta & { upload?: string; url?: string });
+      let omr = '';
+      if (a.recognize !== false) {
+        try {
+          await startRecognition(lib, score.id);
+          omr = ' Recognition started (2–4 minutes): call check_recognition with wait_seconds 45.';
+        } catch (e) {
+          omr = ` Recognition did not start: ${(e as Error).message}`;
+        }
+      }
+      return `Imported “${score.title}” (${score.source}, ${score.pageCount} page${score.pageCount > 1 ? 's' : ''}), id ${score.id}.${omr}`;
+    },
+  },
+  {
+    name: 'suggest',
+    title: 'Add エルマ 建議',
+    description:
+      'Suggest fingering and key points on a playable score. They appear in their own layer, エルマ 建議, and Luke accepts or deletes each one in the app; nothing changes his own marks. fingering: {type:"fingering", note_id, finger:"1"-"5" or a substitution like "3-1", why?} on a note id from read_music (RH above the staff, LH below). key_point: {type:"key_point", from_measure, to_measure?, label (short, ≤40 chars, in 繁體中文), why? (one sentence), staff? 1|2} draws a labelled box over up to 16 measures. Suggest only what helps: tricky passages, position shifts, crossings, repeated patterns — not every note.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        score_id: scoreId,
+        suggestions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 300,
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['fingering', 'key_point'] },
+              note_id: { type: 'string' },
+              finger: { type: 'string' },
+              from_measure: { type: ['integer', 'string'] },
+              to_measure: { type: ['integer', 'string'] },
+              label: { type: 'string' },
+              why: { type: 'string' },
+              staff: { type: 'integer' },
+            },
+            required: ['type'],
+          },
+        },
+      },
+      required: ['score_id', 'suggestions'],
+    },
+    async run(lib, a) {
+      const id = str(a, 'score_id');
+      const lines = await addSuggestions(lib, id, (a.suggestions as SuggestionIn[]) ?? []);
+      return `Added ${lines.length} エルマ 建議 (waiting for Luke to accept or delete):\n${lines.map((l) => `- ${l}`).join('\n')}`;
+    },
+  },
+  {
+    name: 'list_suggestions',
+    title: 'List エルマ 建議',
+    description: 'The エルマ 建議 on a score: which are still waiting and which Luke accepted.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId }, required: ['score_id'] },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      return listSuggestions(lib, str(a, 'score_id'));
+    },
+  },
+  {
+    name: 'remove_suggestions',
+    title: 'Withdraw エルマ 建議',
+    description: 'Withdraw suggestions that Luke has not accepted yet: the ids given, or all pending ones when ids is omitted. Accepted ones are his and stay.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId, ids: { type: 'array', items: { type: 'string' } } }, required: ['score_id'] },
+    annotations: { destructiveHint: true },
+    async run(lib, a) {
+      const n = await removeSuggestions(lib, str(a, 'score_id'), Array.isArray(a.ids) ? (a.ids as string[]) : null);
+      return n ? `Withdrew ${n} pending suggestion${n > 1 ? 's' : ''}.` : 'No pending suggestions matched.';
+    },
+  },
+  {
+    name: 'get_score_file',
+    title: 'Original file link',
+    description: 'A download link (valid 10 minutes) for a score’s original PDF or page images, to compare the recognised notation with the sheet when you can fetch URLs.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId }, required: ['score_id'] },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      const { score } = await lib.score(str(a, 'score_id'));
+      if (!score.files.length) return 'This score has no original pages (it came from MusicXML).';
+      const links: string[] = [];
+      for (const [i, f] of score.files.entries()) links.push(`${score.source === 'pdf' ? 'PDF' : `page ${i + 1}`} (${f.mime}): ${await lib.b.signedUrl(f.id, 600)}`);
+      return links.join('\n');
+    },
+  },
+];
+
+export function toolList() {
+  return TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, ...(annotations ? { annotations } : {}) }));
+}
+
+export async function callTool(b: Backend, name: string, args: Json): Promise<ToolResult> {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) return { text: `Unknown tool ${name}`, isError: true };
+  try {
+    return { text: await tool.run(new Library(b), args ?? {}) };
+  } catch (e) {
+    return { text: (e as Error).message || String(e), isError: true };
+  }
+}
+

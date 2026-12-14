@@ -22,6 +22,7 @@ export const OMR_REPO = import.meta.env.VITE_OMR_REPO || 'a147612/Elma';
 const WORKFLOW = 'omr.yml';
 const GH = 'https://api.github.com';
 const TIMEOUT_MS = 35 * 60 * 1000;
+const MCP_GRACE_MS = 15 * 60 * 1000;
 
 /** Prefilled page to create a token that can only start this repo's workflows. */
 export function tokenUrl(): string {
@@ -241,7 +242,9 @@ async function poll() {
   timer = null;
   const uid = cloudUserId();
   if (!supabase || !uid) return;
-  const running = await db.scores.filter((s) => !s.deleted && s.omr?.status === 'running').toArray();
+  // Jobs Claude started (エルマ MCP) are attached by the server; step in only
+  // if one is still unfinished long after it should have been.
+  const running = await db.scores.filter((s) => !s.deleted && s.omr?.status === 'running' && !(s.omr.by === 'mcp' && Date.now() - s.omr.startedAt < MCP_GRACE_MS)).toArray();
   if (!running.length) return;
   for (const score of running) {
     const job = score.omr!.job;

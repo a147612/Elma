@@ -8,10 +8,13 @@ export function ScoreThumb({ score, className = '', style }: { score: Score; cla
   const url = useBlobUrl(ref, score.id, true);
   // Scores imported from MusicXML get a picture of their first engraved page.
   const engrave = !score.thumbId && !!score.music && score.source === 'musicxml';
+  // Scores Claude added (エルマ MCP) come without one: draw it from the first page.
+  const fromPage = !score.thumbId && score.source !== 'musicxml' && score.files.length > 0;
   useEffect(() => {
     if (engrave) void import('../lib/music/thumb').then((m) => m.ensureMusicThumb(score));
+    else if (fromPage) void import('../lib/music/thumb').then((m) => m.ensurePageThumb(score));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engrave, score.id]);
+  }, [engrave, fromPage, score.id]);
   return (
     <span className={`thumb ${className}`} style={style}>
       {url ? <img src={url} alt="" draggable={false} /> : <Sketch seed={score.id} />}

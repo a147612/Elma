@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Switch } from '../components/Bits';
 import { OmrTokenSheet, useOmrReadiness } from '../components/music/Omr';
+import { ClaudeLinkSheet } from '../components/ClaudeLinkSheet';
 import { useImport } from '../components/ImportSheet';
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
@@ -29,6 +30,7 @@ export function Settings() {
   const [missing, setMissing] = useState<number | null>(null);
   const [dl, setDl] = useState<{ done: number; total: number } | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [claudeOpen, setClaudeOpen] = useState(false);
   const [omrRev, setOmrRev] = useState(0);
   const omr = useOmrReadiness(`${sync.email}:${omrRev}`);
   const [params, setParams] = useSearchParams();
@@ -148,6 +150,19 @@ export function Settings() {
         </p>
       </section>
 
+      <section id="claude">
+        <h2 className="form-section-label">Claude 連線</h2>
+        <div className="form-group">
+          <button className="settings-row" onClick={() => (sync.email ? setClaudeOpen(true) : setAccount(true))}>
+            <span>
+              讓 Claude 幫忙
+              <span className="hint">{sync.email ? '匯入、辨識、修正辨識錯誤，提出指法與練習重點' : '要先登入雲端同步'}</span>
+            </span>
+            <span className="value">{sync.email ? '連結 ›' : '先登入 ›'}</span>
+          </button>
+        </div>
+      </section>
+
       <section>
         <h2 className="form-section-label">資料與備份</h2>
         <div className="form-group">
@@ -217,6 +232,7 @@ export function Settings() {
 
       {account && <AccountSheet onClose={() => setAccount(false)} />}
       {tokenOpen && <OmrTokenSheet onClose={() => setTokenOpen(false)} onSaved={() => setOmrRev((r) => r + 1)} />}
+      {claudeOpen && <ClaudeLinkSheet onClose={() => setClaudeOpen(false)} />}
     </div>
   );
 }

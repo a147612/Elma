@@ -4,6 +4,7 @@ import { putFile, updateScore } from '../repo';
 import type { Score } from '../types';
 import { layOutForPrint, svgCanvas } from './print';
 import { readMei } from './store';
+import { getBlob } from '../sync/sync';
 import { openEngine, type Engine } from './verovio';
 
 // Scores imported straight from MusicXML have no pages to take a picture of,
@@ -14,6 +15,44 @@ const THUMB_W = 480;
 const tried = new Set<string>();
 const queue: string[] = [];
 let running = false;
+
+/** Scores added by Claude (エルマ MCP) arrive without a thumbnail: draw one from the first page. */
+export function needsPageThumb(score: Score): boolean {
+  return !score.thumbId && (score.source === 'pdf' || score.source === 'images') && score.files.length > 0 && !score.deleted;
+}
+
+const pageTried = new Set<string>();
+
+export function ensurePageThumb(score: Score) {
+  if (!needsPageThumb(score) || pageTried.has(score.id)) return;
+  pageTried.add(score.id);
+  void (async () => {
+    try {
+      const blob = await getBlob(score.files[0], score.id);
+      let thumb: Blob;
+      let pages: number | null = null;
+      if (score.source === 'pdf') {
+        const { openPdf, pdfThumbnail, closePdf } = await import('../pdf');
+        const doc = await openPdf(blob);
+        try {
+          thumb = await pdfThumbnail(doc);
+          pages = doc.numPages;
+        } finally {
+          closePdf(doc);
+        }
+      } else {
+        const { imageThumbnail } = await import('../images');
+        thumb = await imageThumbnail(blob);
+      }
+      const fresh = await db.scores.get(score.id);
+      if (!fresh || !needsPageThumb(fresh)) return;
+      const ref = await putFile(thumb, 'thumb', score.id);
+      await updateScore(score.id, { thumbId: ref.id, ...(pages && pages !== fresh.pageCount ? { pageCount: pages } : {}) });
+    } catch (e) {
+      console.warn('[thumb]', score.id, e);
+    }
+  })();
+}
 
 export function needsMusicThumb(score: Score): boolean {
   return !score.thumbId && !!score.music && score.source === 'musicxml' && !score.deleted;

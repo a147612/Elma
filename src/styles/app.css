@@ -3234,3 +3234,63 @@ button.beat-dot {
   align-items: center;
   gap: 4px;
 }
+
+/* ---- エルマ 建議 (suggestions from Claude) ---- */
+.sugg-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.sugg-item {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.sugg-item--box {
+  pointer-events: none;
+}
+.sugg-item--box .sugg-hit {
+  pointer-events: stroke;
+}
+.sugg-item--box text.sugg-hit {
+  pointer-events: auto;
+}
+.sugg-pop__who {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #3e7d4f;
+}
+[data-theme='dark'] .sugg-pop__who {
+  color: #8fc79c;
+}
+.sugg-pop__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sugg-summary {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* 設定 › Claude 連線 */
+.claude-link__fresh,
+.claude-link__new {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+.claude-link__url {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+  -webkit-user-select: all;
+  user-select: all;
+}

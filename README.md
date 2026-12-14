@@ -56,6 +56,37 @@
 - 樂譜排版與播放時間：Verovio（LGPL-3.0），以 npm 套件 `verovio` 載入、在 Web Worker 執行。
 - 樂譜辨識：Audiveris 5.11.0（AGPL-3.0）、Tesseract（Apache-2.0）與 Tesseract 語言資料（Apache-2.0），只在 GitHub Actions 上下載執行，不包含在 App 裡。
 
+## Claude 連線（エルマ MCP）
+
+讓 Claude 直接使用エルマ：在 Claude 的對話裡傳 PDF 或照片請它匯入（自動辨識、填好曲名、作曲者、調號、難度、分類），請它對照原譜修正辨識錯誤，或建議指法和練習重點。
+
+- **建議不會動到你自己的標註**：Claude 的指法和重點放在獨立的「エルマ 建議」圖層（綠色虛線），點一下可以逐項接受或刪除，琴譜資訊裡也能一次全部接受／刪除。
+- **修正直接寫進樂譜**：和自己在 App 裡改一樣算進「已修」，可以復原成辨識時的樣子。App 下次同步就會看到。
+- **安全**：連結是「伺服器網址＋一長串隨機權杖」。Supabase 只存權杖的 SHA-256，連結只在建立時顯示一次；在 App 刪掉連結，Claude 就立刻不能用。伺服器在 Supabase 上用專案自己的 service key（Supabase 自動提供，不會出現在任何地方），每個查詢都鎖在權杖主人的資料。
+
+伺服器程式在 [`src/mcp/`](src/mcp/)（跟 App 共用樂譜程式，一起測試），用 `npm run mcp:build` 打包到 `supabase/functions/elma-mcp/`，由 [`.github/workflows/deploy-mcp.yml`](.github/workflows/deploy-mcp.yml) 部署成 Supabase Edge Function，並建立資料表 [`mcp_tokens`](supabase/migrations/0002_mcp.sql)。Claude 開始的辨識用同一個 OMR workflow，多帶 `extra: mei`，辨識機器會用 App 的程式直接轉好可播放的譜。
+
+### 一次性設定
+
+1. **Supabase 存取權杖**：Supabase 後台右上頭像 › **Account preferences › Access Tokens › Generate new token**，只選エルマ這個專案，權限給 **Edge Functions：Read and write**、**Database：Read and write**、**Project settings：Read only**。複製權杖（`sbp_` 開頭）。
+2. **存進 GitHub（只有 main 能用）**：repo 的 **Settings › Environments › New environment**，名稱 `supabase` › **Deployment branches and tags** 選 **Selected branches and tags** › 加 `main` › **Add environment secret**：名稱 `SUPABASE_ACCESS_TOKEN`，值貼上權杖。
+3. **部署**：**Actions › Deploy エルマ MCP › Run workflow**（之後改到伺服器程式會自動部署）。綠勾就完成了。
+4. **建立連結**：App 的「設定 › Claude 連線 › 建立連結」，複製網址（只顯示這一次）。
+5. **加到 Claude**：在電腦上打開 claude.ai（或 Claude 桌面版）› **設定 › 連接器 › 新增自訂連接器**，名稱 `エルマ`，網址貼上剛剛的連結。加好之後，手機上的 Claude 也能用。
+6. 辨識還需要「設定 › 樂譜辨識 › GitHub 權杖」（上面那一節），Claude 匯入或重新辨識都用它。
+
+### Claude 能用的工具
+
+| 工具 | 做什麼 |
+| --- | --- |
+| `list_scores`、`get_score` | 找譜、看資訊和結構（小節數、反覆、跳記號、播放順序） |
+| `update_score` | 改曲名、作曲者、調號、難度、分類、標籤… |
+| `read_music`、`edit_music` | 逐小節讀音符、歌詞、記號，修正音高、時值、連結線、歌詞、反覆、跳記號… 一次多項，全部成功才存 |
+| `prepare_upload`、`import_score` | 上傳 PDF／照片（或給網址）建立新譜，順便辨識 |
+| `recognize_score`、`check_recognition` | 重新辨識、等結果 |
+| `suggest`、`list_suggestions`、`remove_suggestions` | 指法與重點建議（エルマ 建議圖層） |
+| `get_score_file` | 拿原譜的暫時下載連結，對照用 |
+
 之後的階段：跟彈翻頁、練習模式、MIDI（第四階段）。
 
 ## 安裝到 iPhone／iPad
@@ -97,6 +128,7 @@ src/
   lib/annot/    標註：資料、合併、幾何、繪製、工具狀態
   lib/metronome/節拍器：拍號、音色合成、排程引擎
   lib/sync/     Supabase 同步
+  mcp/          エルマ MCP 伺服器（Claude 連線；打包成 Supabase Edge Function）
   components/   共用元件、匯入、分類、看譜的頁面元件、標註、節拍器
   pages/        首頁、譜庫、搜尋、琴譜、日記、節拍器、設定
 supabase/       資料庫 SQL
