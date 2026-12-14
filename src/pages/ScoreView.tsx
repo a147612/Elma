@@ -1,0 +1,496 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Dots, StatusChip } from '../components/Bits';
+import { EditScoreSheet } from '../components/EditScoreSheet';
+import {
+  IconBack,
+  IconDownload,
+  IconEdit,
+  IconForward,
+  IconHeart,
+  IconInfo,
+  IconPage,
+  IconPages,
+  IconSidebar,
+} from '../components/Icons';
+import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages';
+import { toast } from '../components/Toast';
+import { useCategories, useScore } from '../hooks/useLibrary';
+import { useLayout } from '../hooks/useLayout';
+import { db } from '../lib/db';
+import { keyLabel } from '../lib/music';
+import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
+import { addSession, markOpened, savePage, updateScore } from '../lib/repo';
+import { scoreMeta } from '../lib/scoreText';
+import { setSettings, useSettings } from '../lib/settings';
+import { getBlob } from '../lib/sync/sync';
+import type { Score } from '../lib/types';
+
+type Mode = 'single' | 'spread' | 'scroll';
+
+export function ScoreView() {
+  const { id } = useParams();
+  const score = useScore(id);
+  const navigate = useNavigate();
+
+  if (score === undefined) return <div className="viewer" />;
+  if (score === null)
+    return (
+      <div className="viewer">
+        <div className="empty" style={{ marginTop: 80 }}>
+          <h2>找不到這份琴譜</h2>
+          <p>可能已經刪除了。</p>
+          <button className="btn" onClick={() => navigate('/library', { replace: true })}>
+            回到譜庫
+          </button>
+        </div>
+      </div>
+    );
+  return <Viewer key={score.id} score={score} />;
+}
+
+function useSource(score: Score) {
+  const [src, setSrc] = useState<PageSource | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const fileId = score.files[0]?.id;
+
+  useEffect(() => {
+    let alive = true;
+    let doc: PDFDocumentProxy | null = null;
+    setError(null);
+    if (score.source === 'pdf') {
+      const ref = score.files[0];
+      getBlob(ref, score.id)
+        .then(openPdf)
+        .then((d) => {
+          doc = d;
+          if (!alive) return closePdf(d);
+          setSrc({ kind: 'pdf', doc: d });
+          if (d.numPages !== score.pageCount) void updateScore(score.id, { pageCount: d.numPages });
+        })
+        .catch((e: Error) => alive && setError(e.message || '打不開這份 PDF'));
+    } else {
+      setSrc({ kind: 'images', files: score.files, ownerId: score.id });
+    }
+    return () => {
+      alive = false;
+      closePdf(doc);
+    };
+    // Re-open only when the underlying file changes, not on metadata edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileId, score.source, attempt]);
+
+  // Image scores: keep the file list fresh when pages change.
+  useEffect(() => {
+    if (score.source === 'images') setSrc({ kind: 'images', files: score.files, ownerId: score.id });
+  }, [score.files, score.id, score.source]);
+
+  return { src, error, retry: () => setAttempt((a) => a + 1) };
+}
+
+/** Practice time for the 日記: counts only while the page is visible. */
+function useSessionTracker(scoreId: string, page: number) {
+  const startedAt = useRef(Date.now());
+  const visibleSince = useRef<number | null>(document.visibilityState === 'visible' ? Date.now() : null);
+  const total = useRef(0);
+  const pages = useRef(new Set<number>());
+
+  useEffect(() => {
+    pages.current.add(page);
+  }, [page]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (visibleSince.current) total.current += (Date.now() - visibleSince.current) / 1000;
+      visibleSince.current = null;
+      if (total.current >= 30) {
+        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b));
+        total.current = 0;
+        pages.current = new Set();
+        startedAt.current = Date.now();
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') visibleSince.current = Date.now();
+      else flush();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [scoreId]);
+}
+
+function Viewer({ score }: { score: Score }) {
+  const navigate = useNavigate();
+  const { layout, landscape, w: winW } = useLayout();
+  const settings = useSettings();
+  const { src, error, retry } = useSource(score);
+  const total = Math.max(1, src?.kind === 'pdf' ? src.doc.numPages : score.pageCount);
+  const [page, setPage] = useState<number | null>(null);
+  const [chrome, setChrome] = useState(true);
+  const [panel, setPanel] = useState(layout === 'wide');
+  const [editing, setEditing] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+
+  const phoneLandscape = layout === 'phone' && landscape;
+  const canSpread = landscape && winW >= 900 && total > 1;
+  const mode: Mode = phoneLandscape ? 'scroll' : canSpread && settings.spread === 'auto' ? 'spread' : 'single';
+  const step = mode === 'spread' ? 2 : 1;
+
+  // Open where we left off.
+  useEffect(() => {
+    let alive = true;
+    void db.progress.get(score.id).then((p) => {
+      if (!alive) return;
+      setPage(Math.min(Math.max(1, p?.lastPage ?? 1), Math.max(1, score.pageCount)));
+      void markOpened(score.id);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [score.id]);
+
+  const cur = page ?? 1;
+  // In a spread the left page is always odd: 1–2, 3–4, …
+  const left = mode === 'spread' ? cur - ((cur - 1) % 2) : cur;
+  useSessionTracker(score.id, cur);
+
+  useEffect(() => {
+    if (page === null) return;
+    const t = setTimeout(() => void savePage(score.id, page), 600);
+    return () => clearTimeout(t);
+  }, [page, score.id]);
+
+  const go = useCallback(
+    (delta: number) => {
+      setPage((p) => {
+        const base = p ?? 1;
+        const from = mode === 'spread' ? base - ((base - 1) % 2) : base;
+        return Math.min(Math.max(1, from + delta * step), total);
+      });
+    },
+    [mode, step, total],
+  );
+
+  // Keyboard and Bluetooth page-turner pedals (they send arrow / page keys).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) {
+        e.preventDefault();
+        if (mode === 'scroll') scrollToPage(cur + 1);
+        else go(1);
+      } else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) {
+        e.preventDefault();
+        if (mode === 'scroll') scrollToPage(cur - 1);
+        else go(-1);
+      } else if (e.key === 'Escape') navigate(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const cs = getComputedStyle(el);
+      const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 ? { w, h } : s));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, panel]);
+
+  // Render the next pages ahead of time.
+  useEffect(() => {
+    if (src?.kind !== 'pdf' || !stage.w || mode === 'scroll') return;
+    const boxW = mode === 'spread' ? (stage.w - 16) / 2 : stage.w;
+    const next = mode === 'spread' ? [left + 2, left + 3] : [cur + 1];
+    return prefetch(src.doc, next, boxW, stage.h);
+  }, [src, stage, mode, left, cur]);
+
+  // ---- gestures ----
+  const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    swipe.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const s = swipe.current;
+    swipe.current = null;
+    if (!s || mode === 'scroll') return;
+    const dx = e.clientX - s.x;
+    const dy = e.clientY - s.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      go(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - s.t < 500) {
+      const rect = stageRef.current!.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width;
+      if (x < 0.3) go(-1);
+      else if (x > 0.7) go(1);
+      else setChrome((c) => !c);
+    }
+  };
+
+  // ---- scroll mode (phone on its side) ----
+  const scrollToPage = (n: number) => {
+    const target = Math.min(Math.max(1, n), total);
+    stageRef.current?.querySelector(`[data-page="${target}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const onScroll = () => {
+    const el = stageRef.current;
+    // Ignore scroll events until we have jumped to the saved page.
+    if (!el || !scrolledInitially.current) return;
+    const mid = el.getBoundingClientRect().top + el.clientHeight / 3;
+    let best = cur;
+    el.querySelectorAll<HTMLElement>('[data-page]').forEach((p) => {
+      const r = p.getBoundingClientRect();
+      if (r.top <= mid && r.bottom >= mid) best = Number(p.dataset.page);
+    });
+    if (best !== cur) setPage(best);
+  };
+  const [visible, setVisible] = useState<Set<number>>(new Set([cur, cur + 1]));
+  useEffect(() => {
+    if (mode !== 'scroll') return;
+    setVisible((v) => {
+      const next = new Set(v);
+      for (let n = cur - 1; n <= cur + 2; n++) next.add(n);
+      return next.size === v.size ? v : next;
+    });
+  }, [cur, mode]);
+  const scrolledInitially = useRef(false);
+  useEffect(() => {
+    if (mode === 'scroll' && src && page && stage.w && !scrolledInitially.current) {
+      const el = stageRef.current?.querySelector(`[data-page="${page}"]`);
+      if (el) {
+        scrolledInitially.current = true;
+        el.scrollIntoView({ block: 'start' });
+      }
+    }
+    if (mode !== 'scroll') scrolledInitially.current = false;
+  }, [mode, src, page, stage.w]);
+
+  const subtitle = useMemo(() => {
+    const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : `第 ${cur} / ${total} 頁`;
+    return [pageText, score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
+  }, [mode, left, cur, total, score.key, score.timeSig]);
+
+  const toggleFavorite = () => void updateScore(score.id, { favorite: !score.favorite });
+  const showPanel = layout === 'wide' && panel && mode !== 'scroll';
+
+  return (
+    <div className={`viewer${layout === 'wide' ? ' viewer--wide' : ''}${chrome ? '' : ' viewer--chromeless'}`}>
+      <header className="viewer__head" style={mode === 'scroll' ? { minHeight: 48, paddingTop: 'calc(var(--safe-top) + 2px)' } : undefined}>
+        <button className="icon-btn" aria-label="返回" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/library'))}>
+          <IconBack size={22} />
+        </button>
+        <div className="viewer__title">
+          <h1 className="ellipsis">{score.title}</h1>
+          <span className="ellipsis">{layout === 'wide' ? [scoreMeta(score, ['composer', 'tempo']), subtitle].filter(Boolean).join(' · ') : subtitle}</span>
+        </div>
+        <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={toggleFavorite} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
+          <IconHeart filled={score.favorite} size={21} />
+        </button>
+        {canSpread && mode !== 'scroll' && (
+          <button
+            className="icon-btn"
+            aria-label={mode === 'spread' ? '改成單頁' : '改成雙頁'}
+            onClick={() => setSettings({ spread: mode === 'spread' ? 'single' : 'auto' })}
+          >
+            {mode === 'spread' ? <IconPage size={21} /> : <IconPages size={21} />}
+          </button>
+        )}
+        {layout === 'wide' && mode !== 'scroll' ? (
+          <button className="icon-btn" aria-label={panel ? '收起資訊面板' : '打開資訊面板'} aria-pressed={panel} onClick={() => setPanel(!panel)}>
+            <IconSidebar size={21} />
+          </button>
+        ) : (
+          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setEditing(true)}>
+            <IconInfo size={21} />
+          </button>
+        )}
+      </header>
+
+      <div className="viewer__body">
+        <div
+          ref={stageRef}
+          className={`viewer__stage${mode === 'scroll' ? ' viewer__stage--scroll' : ''}`}
+          onPointerDown={onPointerDown}
+          onPointerUp={onPointerUp}
+          onScroll={mode === 'scroll' ? onScroll : undefined}
+        >
+          {error ? (
+            <div className="empty">
+              <h2>琴譜還沒準備好</h2>
+              <p>{error}</p>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="btn" onClick={retry}>
+                  再試一次
+                </button>
+                <Link to="/settings" className="btn">
+                  雲端同步設定
+                </Link>
+              </div>
+            </div>
+          ) : !src || !stage.w || page === null ? (
+            <div className="sub" style={{ fontSize: 14 }}>
+              {score.source === 'pdf' ? '打開琴譜中…' : ''}
+            </div>
+          ) : mode === 'scroll' ? (
+            Array.from({ length: total }, (_, i) => i + 1).map((n) => (
+              <SheetPage key={n} src={src} n={n} boxW={Math.min(stage.w, 1000)} boxH={stage.h} fitWidth active={visible.has(n)} showNumber />
+            ))
+          ) : mode === 'spread' ? (
+            <>
+              <SheetPage src={src} n={left} boxW={(stage.w - 16) / 2} boxH={stage.h} />
+              {left + 1 <= total ? (
+                <SheetPage src={src} n={left + 1} boxW={(stage.w - 16) / 2} boxH={stage.h} />
+              ) : (
+                <div style={{ width: (stage.w - 16) / 2 }} />
+              )}
+            </>
+          ) : (
+            <SheetPage src={src} n={cur} boxW={stage.w} boxH={stage.h} />
+          )}
+        </div>
+
+        {mode === 'scroll' && (
+          <nav className="rail" aria-label="翻頁">
+            <button className="viewer__barbtn" aria-label="上一頁" onClick={() => scrollToPage(cur - 1)} disabled={cur <= 1}>
+              <IconBack size={20} />
+            </button>
+            <span className="pagenum" aria-live="polite">
+              {cur}/{total}
+            </span>
+            <button className="viewer__barbtn" aria-label="下一頁" onClick={() => scrollToPage(cur + 1)} disabled={cur >= total}>
+              <IconForward size={20} />
+            </button>
+          </nav>
+        )}
+
+        {showPanel && <InfoPanel score={score} onEdit={() => setEditing(true)} />}
+      </div>
+
+      {mode !== 'scroll' && (
+        <div className="viewer__bar" style={showPanel ? { marginRight: 312 } : undefined}>
+          <button className="viewer__barbtn" aria-label={mode === 'spread' ? '上兩頁' : '上一頁'} onClick={() => go(-1)} disabled={left <= 1}>
+            <IconBack size={20} />
+            上一頁
+          </button>
+          <div className="pageinfo">
+            <span aria-live="polite">
+              {mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : cur} / {total}
+            </span>
+            {total > 1 && (
+              <input
+                type="range"
+                aria-label="跳到頁"
+                min={1}
+                max={total}
+                value={cur}
+                onChange={(e) => setPage(Number(e.target.value))}
+                style={{ maxWidth: 360 }}
+              />
+            )}
+          </div>
+          <button className="viewer__barbtn" aria-label={mode === 'spread' ? '下兩頁' : '下一頁'} onClick={() => go(1)} disabled={left + step > total}>
+            <IconForward size={20} />
+            下一頁
+          </button>
+        </div>
+      )}
+
+      {editing && <EditScoreSheet score={score} onClose={() => setEditing(false)} />}
+    </div>
+  );
+}
+
+function InfoPanel({ score, onEdit }: { score: Score; onEdit: () => void }) {
+  const cats = useCategories() ?? [];
+  const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
+  const download = async () => {
+    try {
+      const ref = score.files[0];
+      const blob = await getBlob(ref, score.id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = score.source === 'pdf' ? ref.name || `${score.title}.pdf` : ref.name || `${score.title}-1.jpg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  const rows: [string, React.ReactNode][] = [
+    ['作曲者', score.composer],
+    ['編曲者', score.arranger],
+    ['出處', score.origin],
+    ['調性', score.key && keyLabel(score.key)],
+    ['拍號', score.timeSig],
+    ['速度', score.tempo && `♩ = ${score.tempo}`],
+    ['難度', score.difficulty ? <Dots n={score.difficulty} /> : null],
+    ['狀態', score.status ? <StatusChip status={score.status} /> : null],
+    ['分類', names.join('、')],
+    ['標籤', score.tags.join('、')],
+    ['頁數', `${score.pageCount} 頁`],
+  ];
+  return (
+    <aside className="side-panel" aria-label="琴譜資訊">
+      <div className="seg" role="tablist" aria-label="側邊面板">
+        <button role="tab" aria-selected="true">
+          資訊
+        </button>
+        <button role="tab" aria-selected="false" disabled title="第二階段加入">
+          標註
+        </button>
+        <button role="tab" aria-selected="false" disabled title="第四階段加入">
+          練習
+        </button>
+      </div>
+      <div>
+        <h2 className="serif" style={{ margin: 0, fontSize: 20 }}>
+          {score.title}
+        </h2>
+        {score.reading && (
+          <p className="sub" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            {score.reading}
+          </p>
+        )}
+      </div>
+      <dl className="info-list">
+        {rows
+          .filter(([, v]) => v)
+          .map(([k, v]) => (
+            <div key={k} style={{ display: 'contents' }}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+      </dl>
+      {score.notes && (
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.7, whiteSpace: 'pre-wrap' }} className="garamond">
+          {score.notes}
+        </p>
+      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 'auto' }}>
+        <button className="btn btn--block" onClick={onEdit}>
+          <IconEdit size={18} /> 編輯資訊
+        </button>
+        <button className="btn btn--block" onClick={download}>
+          <IconDownload size={18} /> 下載原始檔
+        </button>
+      </div>
+    </aside>
+  );
+}

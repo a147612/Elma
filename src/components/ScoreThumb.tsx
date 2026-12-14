@@ -1,0 +1,36 @@
+import { useBlobUrl } from '../hooks/useBlobUrl';
+import type { Score } from '../lib/types';
+
+/** First page of a score; a drawn staff sketch until the image is here. */
+export function ScoreThumb({ score, className = '', style }: { score: Score; className?: string; style?: React.CSSProperties }) {
+  const ref = score.thumbId ? { id: score.thumbId, role: 'thumb' as const, mime: 'image/jpeg', size: 0 } : null;
+  const url = useBlobUrl(ref, score.id, true);
+  return (
+    <span className={`thumb ${className}`} style={style}>
+      {url ? <img src={url} alt="" draggable={false} /> : <Sketch seed={score.id} />}
+    </span>
+  );
+}
+
+function Sketch({ seed }: { seed: string }) {
+  const n = [...seed].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const ys = [5, 9, 13, 1, 17];
+  const y = (i: number) => ys[(n + i * 3) % ys.length];
+  return (
+    <span className="thumb__sketch" aria-hidden="true">
+      <span style={{ height: 3, width: '60%', alignSelf: 'center', borderRadius: 2, background: 'var(--staff)' }} />
+      {[0, 1].map((row) => (
+        <svg key={row} viewBox="0 0 80 18" width="100%" height="18">
+          <g stroke="var(--staff)" strokeWidth="0.6">
+            <path d="M0 1h80M0 5h80M0 9h80M0 13h80M0 17h80" />
+          </g>
+          <g fill="var(--ink)">
+            {[12, 30, 48, 66].map((x, i) => (
+              <ellipse key={x} cx={x} cy={y(i + row)} rx="2.4" ry="1.8" />
+            ))}
+          </g>
+        </svg>
+      ))}
+    </span>
+  );
+}
