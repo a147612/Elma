@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { useScores, useSessions } from '../hooks/useLibrary';
 import { dayKey, minutes, monthDay, zhWeekday } from '../lib/format';
-import type { Session } from '../lib/types';
+import { sumLogs } from '../lib/practice/log';
+import type { PracticeLog, Session } from '../lib/types';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -26,12 +27,16 @@ export function Journal() {
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .map(([k, list]) => {
         const per = new Map<string, number>();
-        for (const s of list) per.set(s.scoreId, (per.get(s.scoreId) ?? 0) + s.durationSec);
+        const logs = new Map<string, PracticeLog[]>();
+        for (const s of list) {
+          per.set(s.scoreId, (per.get(s.scoreId) ?? 0) + s.durationSec);
+          if (s.practice) logs.set(s.scoreId, [...(logs.get(s.scoreId) ?? []), s.practice]);
+        }
         return {
           k,
           date: new Date(list[0].startedAt),
           total: list.reduce((a, s) => a + s.durationSec, 0),
-          songs: [...per.entries()].sort((a, b) => b[1] - a[1]),
+          songs: [...per.entries()].sort((a, b) => b[1] - a[1]).map(([id, sec]) => ({ id, sec, practice: practiceLine(logs.get(id)) })),
         };
       });
   }, [sessions]);
@@ -54,7 +59,7 @@ export function Journal() {
       {days.length === 0 ? (
         <div className="card coming">
           <h2>還沒有紀錄</h2>
-          <p>打開琴譜練習超過 30 秒，エルマ 就會幫你記下今天練了哪些曲子、多久。月底的「手紙」會在之後的版本加入。</p>
+          <p>打開琴譜練習超過 30 秒，エルマ 就會幫你記下今天練了哪些曲子、多久；用「練習模式」跟彈的話，還會記下彈了幾輪、正確率和哪幾小節常錯。月底的「手紙」會在之後的版本加入。</p>
         </div>
       ) : (
         days.map((d) => (
@@ -71,10 +76,13 @@ export function Journal() {
               </span>
             </div>
             <div className="day__songs">
-              {d.songs.map(([id, sec]) => (
-                <Link key={id} to={`/score/${id}`}>
-                  <span className="ellipsis">{titles.get(id) ?? '（已刪除的琴譜）'}</span>
-                  <span className="sub">{minutes(sec)}</span>
+              {d.songs.map(({ id, sec, practice }) => (
+                <Link key={id} to={`/score/${id}`} className="day__song">
+                  <span className="day__song-row">
+                    <span className="ellipsis">{titles.get(id) ?? '（已刪除的琴譜）'}</span>
+                    <span className="sub">{minutes(sec)}</span>
+                  </span>
+                  {practice && <span className="day__practice">{practice}</span>}
                 </Link>
               ))}
             </div>
@@ -83,4 +91,19 @@ export function Journal() {
       )}
     </div>
   );
+}
+
+/** 「跟彈 3 輪 · 正確 92% · 循環 第 9–12 小節 · 練到 85%」 */
+function practiceLine(logs: PracticeLog[] | undefined): string | null {
+  if (!logs?.length) return null;
+  const sum = sumLogs(logs);
+  const parts: string[] = [];
+  if (sum.rounds) parts.push(`跟彈 ${sum.rounds} 輪${sum.clean ? `（${sum.clean} 輪彈對）` : ''}`);
+  else parts.push('跟彈');
+  if (sum.accuracy !== null) parts.push(`正確 ${Math.round(sum.accuracy * 100)}%`);
+  const loops = [...new Set(logs.filter((l) => l.loop).map((l) => `${l.loop![0]}–${l.loop![1]}`))];
+  if (loops.length) parts.push(`循環 第 ${loops.slice(0, 2).join('、')} 小節`);
+  const pct = logs.map((l) => l.pct).filter((p): p is number => typeof p === 'number');
+  if (pct.length) parts.push(`練到 ${Math.max(...pct)}%`);
+  return parts.join(' · ');
 }

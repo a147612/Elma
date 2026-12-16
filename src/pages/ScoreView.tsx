@@ -35,6 +35,7 @@ import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
 import { addSession, markOpened, savePage, updateProgress, updateScore } from '../lib/repo';
+import { collectPractice, onFlushRequest } from '../lib/practice/log';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
@@ -120,7 +121,10 @@ function useSource(score: Score) {
   return { src, error, retry: () => setAttempt((a) => a + 1) };
 }
 
-/** Practice time for the 日記: counts only while the page is visible. */
+/**
+ * Practice time for the 日記: counts only while the page is visible. What
+ * score following heard (練習) goes into the same sitting.
+ */
 export function useSessionTracker(scoreId: string, page: number) {
   const startedAt = useRef(Date.now());
   const visibleSince = useRef<number | null>(document.visibilityState === 'visible' ? Date.now() : null);
@@ -132,11 +136,13 @@ export function useSessionTracker(scoreId: string, page: number) {
   }, [page]);
 
   useEffect(() => {
-    const flush = () => {
+    /** `now`: 「結束，寫進日記」 — write even a short sitting if something was practised. */
+    const flush = (now = false) => {
       if (visibleSince.current) total.current += (Date.now() - visibleSince.current) / 1000;
-      visibleSince.current = null;
-      if (total.current >= 30) {
-        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b));
+      visibleSince.current = now && document.visibilityState === 'visible' ? Date.now() : null;
+      const practice = collectPractice(scoreId);
+      if (total.current >= 30 || practice) {
+        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b), practice);
         total.current = 0;
         pages.current = new Set();
         startedAt.current = Date.now();
@@ -146,11 +152,14 @@ export function useSessionTracker(scoreId: string, page: number) {
       if (document.visibilityState === 'visible') visibleSince.current = Date.now();
       else flush();
     };
+    const onHide = () => flush();
     document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', onHide);
+    const off = onFlushRequest(scoreId, () => flush(true));
     return () => {
       document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('pagehide', onHide);
+      off();
       flush();
     };
   }, [scoreId]);
@@ -172,6 +181,7 @@ function Viewer({ score }: { score: Score }) {
   // ---- annotations ----
   const [params, setParams] = useSearchParams();
   const [annotating, setAnnotating] = useState(false);
+  const [practiceTab, setPracticeTab] = useState(false);
   const [exporting, setExporting] = useState(false);
   const annPages = useScoreAnnotations(score.id) ?? NO_PAGES;
   const progressRec = useLiveQuery(() => db.progress.get(score.id), [score.id]);
@@ -536,8 +546,11 @@ function Viewer({ score }: { score: Score }) {
         {showPanel && (
           <InfoPanel
             score={score}
-            tab={annotating ? 'annot' : 'info'}
-            onTab={(t) => setAnnotating(t === 'annot')}
+            tab={annotating ? 'annot' : practiceTab ? 'practice' : 'info'}
+            onTab={(t) => {
+              setAnnotating(t === 'annot');
+              setPracticeTab(t === 'practice');
+            }}
             onEdit={() => setEditing(true)}
             onExport={() => setExporting(true)}
             annotTools={
@@ -621,8 +634,8 @@ export function InfoPanel({
   annotTools,
 }: {
   score: Score;
-  tab: 'info' | 'annot';
-  onTab: (t: 'info' | 'annot') => void;
+  tab: 'info' | 'annot' | 'practice';
+  onTab: (t: 'info' | 'annot' | 'practice') => void;
   onEdit: () => void;
   onExport: () => void;
   annotTools: React.ReactNode;
@@ -664,11 +677,20 @@ export function InfoPanel({
         <button role="tab" aria-selected={tab === 'annot'} onClick={() => onTab('annot')}>
           標註
         </button>
-        <button role="tab" aria-selected="false" disabled title="第四階段加入">
+        <button role="tab" aria-selected={tab === 'practice'} onClick={() => onTab('practice')}>
           練習
         </button>
       </div>
-      {tab === 'annot' ? annotTools : <InfoBody score={score} rows={rows} onEdit={onEdit} onExport={onExport} download={download} />}
+      {tab === 'annot' ? (
+        annotTools
+      ) : tab === 'practice' ? (
+        <div className="practice-empty">
+          <h3 className="serif">跟彈和練習模式</h3>
+          <p>エルマ 要知道譜上每個音，才能聽你彈到哪裡、自動翻頁、記下彈錯的地方。先用「樂譜辨識」把這份譜轉成可播放的樂譜，就能用了。</p>
+        </div>
+      ) : (
+        <InfoBody score={score} rows={rows} onEdit={onEdit} onExport={onExport} download={download} />
+      )}
     </aside>
   );
 }

@@ -85,6 +85,20 @@ const SPEC: Record<SoundId, { voice: Voice; len: number; f: Record<Level, number
   beep: { voice: beep, len: 0.09, f: { strong: 1500, beat: 1000, sub: 800, count: 1800 } },
 };
 
+const RATIOS: Record<SoundId, number[]> = {
+  wood: [1, 1.48],
+  click: [1],
+  bell: [1, 2.76, 5.4, 8.93],
+  piano: [1, 2, 3, 4, 5, 6, 7, 8],
+  beep: [1, 3, 5, 7],
+};
+
+/** Frequencies a click is made of, so score following can tell it from a note. */
+export function clickFrequencies(id: SoundId, level: Level): number[] {
+  const f = SPEC[id].f[level];
+  return RATIOS[id].map((r) => f * r);
+}
+
 const GAIN: Record<Level, number> = { strong: 0.9, beat: 0.62, sub: 0.32, count: 0.75 };
 
 const cache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();

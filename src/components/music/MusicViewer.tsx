@@ -10,9 +10,12 @@ import {
   IconBack,
   IconEdit,
   IconForward,
+  IconClose,
   IconHeart,
   IconInfo,
+  IconLoop,
   IconMetronome,
+  IconMic,
   IconPage,
   IconPages,
   IconPen,
@@ -33,8 +36,17 @@ import { measureAt } from '../../lib/music/schedule';
 import { readMei, resetMusic, saveMei } from '../../lib/music/store';
 import { warmUp } from '../../lib/music/verovio';
 import { keyLabel } from '../../lib/music';
-import { markOpened, savePageItems, updateProgress, updateScore } from '../../lib/repo';
-import type { AnnotItem, Hands, Progress, Score } from '../../lib/types';
+import { markOpened, savePageItems, updatePractice, updateProgress, updateScore } from '../../lib/repo';
+import type { AnnotItem, Hands, PracticePrefs, Progress, Score } from '../../lib/types';
+import { loopTimes } from '../../lib/follow/events';
+import type { Follower, FollowUpdate } from '../../lib/follow/follower';
+import { CLEAN, requestFlush } from '../../lib/practice/log';
+import { metronome } from '../../lib/metronome/engine';
+import { clampBpm } from '../../lib/metronome/meter';
+import { useMetro } from '../metronome/useMetro';
+import { LoopLayer } from './LoopLayer';
+import { PracticePanel, SLOW_START } from './PracticePanel';
+import { useFollow } from './useFollow';
 import { EditPanel, type Apply } from './EditPanel';
 import { MARKS, MusicPage, PICKABLE } from './MusicPage';
 import { useEngraving, type MusicLayout } from './useEngraving';
@@ -51,7 +63,9 @@ const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
 
 type Mode = 'single' | 'spread' | 'lines' | 'scroll';
-type PanelTab = 'info' | 'annot' | 'edit';
+type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
+
+const NO_PREFS: PracticePrefs = {};
 
 const MAJOR_PC = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const MINOR_PC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
@@ -127,6 +141,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const [simplifying, setSimplifying] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [practiceOpen, setPracticeOpen] = useState(false);
+  const prefs = progress?.practice ?? NO_PREFS;
 
   useEffect(() => {
     warmUp();
@@ -262,6 +278,31 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     staffPx,
   });
   const total = Math.max(1, eng.pages);
+
+  // ---- 跟彈 and 練習 ----
+  const measureNums = useMemo(() => {
+    const m = new Map<string, number>();
+    doc?.measures().forEach((el, i) => m.set(idOf(el), i + 1));
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, rev]);
+  const numberOf = useCallback((id: string) => measureNums.get(id) ?? 0, [measureNums]);
+  const loop = prefs.a != null && prefs.b != null ? { from: Math.min(prefs.a, prefs.b), to: Math.max(prefs.a, prefs.b) } : null;
+  const loopKey = loop ? `${loop.from}-${loop.to}` : '';
+  const stableLoop = useMemo(() => loop, [loopKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const metro = useMetro('score', score);
+  const onFollow = useRef<(u: FollowUpdate, f: Follower) => void>(() => {});
+  const follow = useFollow({
+    scoreId: score.id,
+    schedule: eng.fullSchedule,
+    staves: eng.facts?.staves ?? 2,
+    numberOf,
+    loop: stableLoop,
+    listen: prefs.listen ?? 'both',
+    pct: prefs.slow ? (prefs.pct ?? SLOW_START) : null,
+    onUpdate: (u, f) => onFollow.current(u, f),
+  });
+  const following = follow.info.status === 'on';
 
   // ---- page ----
   const [page, setPage] = useState(1);
@@ -410,6 +451,130 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, mode, eng.layoutKey]);
 
+  // ---- 跟彈: turn pages with the player, a little early ----
+  const turnTarget = useRef<string | null>(null);
+  onFollow.current = (u, f) => {
+    if (u.round) {
+      const r = u.round;
+      let msg = `第 ${r.n} 輪${r.complete ? '' : '（重來）'} · 正確 ${Math.round(r.accuracy * 100)}%`;
+      if (r.complete && prefs.slow && r.accuracy >= CLEAN) {
+        const cur = prefs.pct ?? SLOW_START;
+        if (cur < 100) {
+          const next = Math.min(100, cur + 5);
+          void updatePractice(score.id, { pct: next });
+          if (metro.active) metro.setPct(next);
+          msg += ` · 速度 ${next}%`;
+        } else msg += ' · 原速彈對了！';
+      }
+      toast(msg);
+    }
+    if (u.pos < 0 || !u.heard) return;
+    const e = f.events[u.pos];
+    // How far into this measure, and which measure comes next in play order.
+    let first = u.pos;
+    while (first > 0 && f.events[first - 1].pass === e.pass) first--;
+    let last = u.pos;
+    while (last + 1 < f.events.length && f.events[last + 1].pass === e.pass) last++;
+    const frac = (u.pos - first + 1) / (last - first + 1);
+    const nextM = f.events[(last + 1) % f.events.length]?.m ?? null;
+    const target = e.m;
+    turnTarget.current = target;
+    void (async () => {
+      const n = await eng.pageOfMeasure(target);
+      if (n <= 0 || turnTarget.current !== target) return;
+      let show = n;
+      if (mode === 'single' || mode === 'spread') {
+        // In the last measure of a page (half played), show where the music goes next.
+        const nn = nextM && frac >= 0.5 ? await eng.pageOfMeasure(nextM) : n;
+        if (nn > 0 && nn !== n) show = nn;
+        if (turnTarget.current !== target) return;
+        setPage((p) => {
+          const l = mode === 'spread' ? p - ((p - 1) % 2) : p;
+          const inView = mode === 'spread' ? show === l || show === l + 1 : show === p;
+          return inView ? p : show;
+        });
+      } else {
+        const el = stageRef.current?.querySelector(`[data-page="${show}"]`);
+        if (el?.classList.contains('is-current')) return;
+        stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x !== el && x.classList.remove('is-current'));
+        el?.classList.add('is-current');
+        reveal(show, true);
+      }
+    })();
+  };
+
+  // Where the follower is: the notes just heard light up.
+  useEffect(() => {
+    if (!following) return;
+    const f = follow.follower();
+    const e = f && f.pos >= 0 ? f.events[f.pos] : null;
+    if (!e) return;
+    const els = e.notes.map((id) => document.getElementById(id)).filter((x): x is HTMLElement => !!x);
+    els.forEach((el) => el.classList.add('is-heard'));
+    return () => els.forEach((el) => el.classList.remove('is-heard'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [following, follow.info.pos, follow.info.tick, eng.layoutKey, page]);
+  useEffect(() => {
+    if (following) return;
+    stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
+  }, [following]);
+
+  /** First measure on screen, as a measure number. */
+  const firstShownNum = () => {
+    const id = firstMeasureShown();
+    return id ? numberOf(id) || null : null;
+  };
+
+  const toggleFollow = () => {
+    if (following || follow.info.status === 'starting') {
+      follow.stop();
+      return;
+    }
+    if (editing) stopEditing();
+    void follow.start(loop ? null : firstShownNum()).then(() => {
+      /* errors show in the chip */
+    });
+  };
+
+  const openPractice = () => {
+    if (layout === 'wide' && mode !== 'lines') {
+      if (editing) stopEditing();
+      setAnnotating(false);
+      setPanel(true);
+      setTab('practice');
+    } else setPracticeOpen(true);
+  };
+
+  const setLoop = (a: number | null, b: number | null) => {
+    void updatePractice(score.id, { a, b });
+    if (a !== null) jumpToMeasure(a);
+  };
+
+  const startPractice = () => {
+    setPracticeOpen(false);
+    if (player.state.status === 'playing') player.pause();
+    if (prefs.slow) {
+      const pct = prefs.pct ?? SLOW_START;
+      if (!metro.active) {
+        metronome.start({ ...metro.cfg, bpm: clampBpm((metro.tempo * pct) / 100) }, { kind: 'score', scoreId: score.id, title: score.title });
+        setMetroOpen(true);
+      }
+      metro.setPct(pct);
+    }
+    const startNum = loop ? loop.from : (firstShownNum() ?? 1);
+    jumpToMeasure(startNum);
+    if (following) follow.moveToMeasure(startNum);
+    else void follow.start(loop ? null : startNum);
+  };
+
+  const finishPractice = () => {
+    follow.stop();
+    if (metro.active) metronome.stop();
+    setPracticeOpen(false);
+    requestFlush(score.id);
+    toast('已寫進日記');
+  };
+
   /** Start time of a measure (first time it is played). */
   const timeOfMeasure = (base: string): number | null => {
     const s = eng.schedule;
@@ -446,6 +611,14 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       const m = doc.measureOf(doc.el(selected)!);
       const t = m ? timeOfMeasure(idOf(m)) : null;
       if (t !== null && pl.status !== 'paused') from = t;
+    }
+    // A–B: play the stretch over and over.
+    const lt = loop && eng.schedule ? loopTimes(eng.schedule, numberOf, loop.from, loop.to) : null;
+    if (lt) {
+      const again = () => void player.play(score.id, lt.from, { until: lt.until, onEnd: again }).catch(() => {});
+      const resume = pl.scoreId === score.id && pl.status === 'paused' && pl.at >= lt.from && pl.at < lt.until;
+      player.play(score.id, resume ? undefined : lt.from, { until: lt.until, onEnd: again }).catch((e: Error) => toast(e.message));
+      return;
     }
     player.play(score.id, from).catch((e: Error) => toast(e.message));
   };
@@ -505,6 +678,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
 
   const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
     <>
+      {loop && !editing && <LoopLayer boxes={boxes.current.get(n)} from={loop.from} to={loop.to} numberOf={numberOf} w={sz.w} h={sz.h} aspect={sz.aspect} />}
       {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
       {annotOverlay(n, sz)}
     </>
@@ -598,6 +772,15 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       setMark({ kind, x: e.clientX, y: e.clientY });
       return;
     }
+    if (following) {
+      const g = s.target?.closest?.('g.measure');
+      const num = g ? numberOf(g.id) : 0;
+      if (num) {
+        follow.moveToMeasure(num);
+        toast(`從第 ${num} 小節開始聽`);
+        return;
+      }
+    }
     if (playing) {
       const g = s.target?.closest?.('g.measure');
       const t = g ? timeOfMeasure(g.id) : null;
@@ -659,6 +842,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   // ---- modes ----
   const startEditing = () => {
     player.pause();
+    if (follow.info.status !== 'off') follow.stop();
     setAnnotating(false);
     setEditing(true);
     setTab('edit');
@@ -685,17 +869,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     player.setPct(v / 100);
     void updateProgress(score.id, { speed: v });
   };
-  const cycleHands = () => {
-    const order: Hands[] = ['both', 'right', 'left'];
-    const next = order[(order.indexOf(hands) + 1) % 3];
-    void updateProgress(score.id, { hands: next });
-    toast(next === 'both' ? '播放雙手' : next === 'right' ? '只播右手' : '只播左手');
-  };
+  const setHands = (next: Hands) => void updateProgress(score.id, { hands: next });
 
   const bpm = score.tempo ?? doc?.firstTempo() ?? 80;
   const keyNow = transposedKey(score, transpose);
   const trLabel = transpose === 0 ? '原調' : transpose > 0 ? `+${transpose}` : `${transpose}`;
-  const handsLabel = hands === 'both' ? '雙手' : hands === 'right' ? '右手' : '左手';
   const hasLyrics = useMemo(() => !!doc && doc.all('verse').length > 0, [doc, rev]);
 
   const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : mode === 'single' ? `第 ${page} / ${total} 頁` : `${score.music?.measures ?? doc?.measures().length ?? 0} 小節`;
@@ -705,6 +883,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     const m = doc?.measures()[k - 1];
     if (m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n, true));
   };
+
+  // Where 跟彈 thinks you are: beside the layer chips, off the music (in the
+  // header where the chips are there, shorter in the one-line view).
+  const followChip =
+    follow.info.status !== 'off' && !editing ? <FollowChip follow={follow} onOpen={openPractice} onStop={() => follow.stop()} lines={mode === 'lines'} /> : null;
 
   const chips = (
     <LayerChips
@@ -789,6 +972,22 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     />
   );
 
+  const practicePanel = (variant: 'sheet' | 'panel') => (
+    <PracticePanel
+      score={score}
+      prefs={prefs}
+      follow={follow}
+      measures={doc?.measures().length ?? 0}
+      bpm={bpm}
+      variant={variant}
+      onStart={startPractice}
+      onFinish={finishPractice}
+      onLoop={(a, b) => {
+        setLoop(a, b);
+      }}
+    />
+  );
+
   const download = async () => {
     if (!score.music) return;
     const ref = score.music.original;
@@ -853,15 +1052,24 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       {playBtn}
       <button className={`${barBtn} bar-stat`} aria-label="播放速度" aria-expanded={pop === 'tempo'} onClick={() => setPop(pop === 'tempo' ? null : 'tempo')}>
         <span className="garamond bar-stat__big">♩ {Math.round((bpm * speed) / 100)}</span>
-        <span>速度 {speed}%</span>
+        <span>{hands === 'both' ? `速度 ${speed}%` : `${speed}% · ${hands === 'right' ? '右手' : '左手'}`}</span>
       </button>
       <button className={`${barBtn} bar-stat`} aria-label="移調" aria-expanded={pop === 'transpose'} onClick={() => setPop(pop === 'transpose' ? null : 'transpose')}>
         <span className="garamond bar-stat__big">{keyNow}</span>
         <span>移調 {transpose === 0 ? '±0' : trLabel}</span>
       </button>
-      <button className={barBtn} aria-label={`播放：${handsLabel}，點一下切換`} onClick={cycleHands}>
-        <HandsIcon hands={hands} />
-        {handsLabel}
+      <button
+        className={`${barBtn} follow-btn${following ? ' follow-btn--on' : ''}`}
+        aria-pressed={following}
+        aria-label={following ? '停止跟彈' : '跟彈：聽我彈，自動翻頁'}
+        onClick={toggleFollow}
+      >
+        <IconMic size={20} />
+        跟彈
+      </button>
+      <button className={barBtn} aria-label="練習模式" aria-expanded={practiceOpen || (showPanel && tab === 'practice')} onClick={openPractice}>
+        <IconLoop size={20} />
+        練習
       </button>
       <button className={barBtn} aria-pressed={metroOpen} aria-label="節拍器" onClick={() => setMetroOpen(!metroOpen)}>
         <IconMetronome size={20} />
@@ -888,6 +1096,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             {subRest && <span className="ellipsis">· {subRest}</span>}
           </div>
         </div>
+        {(layout === 'wide' || mode === 'lines') && followChip}
         {(layout === 'wide' || mode === 'lines') && chips}
         <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={() => void updateScore(score.id, { favorite: !score.favorite })} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
           <IconHeart filled={score.favorite} size={21} />
@@ -908,7 +1117,12 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         )}
       </header>
 
-      {layout !== 'wide' && mode !== 'lines' && <div className="viewer__chips">{chips}</div>}
+      {layout !== 'wide' && mode !== 'lines' && (
+        <div className={`viewer__chips${followChip ? ' viewer__chips--follow' : ''}`}>
+          {followChip}
+          {chips}
+        </div>
+      )}
 
       <div className="viewer__body">
         <div
@@ -942,6 +1156,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           </nav>
         )}
 
+
         {metroOpen && <MetronomePill score={score} onClose={() => setMetroOpen(false)} style={mode === 'lines' ? { right: 84, left: 'auto', transform: 'none' } : { bottom: 10 }} />}
 
         {showPanel && (
@@ -956,11 +1171,16 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
               <button role="tab" aria-selected={tab === 'edit'} onClick={startEditing}>
                 編輯音符
               </button>
+              <button role="tab" aria-selected={tab === 'practice'} onClick={openPractice}>
+                練習
+              </button>
             </div>
             {tab === 'edit' && editing ? (
               editPanel
             ) : tab === 'annot' && annotating ? (
               annotBar('panel')
+            ) : tab === 'practice' && !editing && !annotating ? (
+              practicePanel('panel')
             ) : (
               <MusicInfo score={score} annot={annAll} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
@@ -968,7 +1188,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         )}
       </div>
 
-      {pop === 'tempo' && <TempoPop bpm={bpm} speed={speed} onSpeed={setSpeed} onClose={() => setPop(null)} />}
+      {pop === 'tempo' && <TempoPop bpm={bpm} speed={speed} onSpeed={setSpeed} hands={hands} onHands={setHands} onClose={() => setPop(null)} />}
       {pop === 'transpose' && <TransposePop score={score} value={transpose} onChange={setTranspose} onClose={() => setPop(null)} />}
       {pop === 'pen' && (
         <div className="pop pop--bottom" role="menu" onPointerDown={(e) => e.stopPropagation()}>
@@ -1056,6 +1276,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           </div>
         </Sheet>
       )}
+      {practiceOpen && (
+        <Sheet title="練習模式" onClose={() => setPracticeOpen(false)}>
+          {practicePanel('sheet')}
+        </Sheet>
+      )}
       {infoOpen && <EditScoreSheet score={score} onClose={() => setInfoOpen(false)} />}
       {omrOpen && <OmrSheet score={score} onClose={() => setOmrOpen(false)} />}
       {simplifying && <CreateVersionSheet score={score} from={score} onClose={() => setSimplifying(false)} />}
@@ -1124,9 +1349,9 @@ function HandsIcon({ hands }: { hands: Hands }) {
   );
 }
 
-function TempoPop({ bpm, speed, onSpeed, onClose }: { bpm: number; speed: number; onSpeed: (n: number) => void; onClose: () => void }) {
+function TempoPop({ bpm, speed, onSpeed, hands, onHands, onClose }: { bpm: number; speed: number; onSpeed: (n: number) => void; hands: Hands; onHands: (h: Hands) => void; onClose: () => void }) {
   return (
-    <div className="pop pop--bottom" role="dialog" aria-label="播放速度">
+    <div className="pop pop--bottom" role="dialog" aria-label="播放速度與聲部">
       <div className="pop__row">
         <strong className="garamond" style={{ fontSize: 22 }}>
           ♩ {Math.round((bpm * speed) / 100)}
@@ -1148,6 +1373,19 @@ function TempoPop({ bpm, speed, onSpeed, onClose }: { bpm: number; speed: number
             {v}%
           </button>
         ))}
+      </div>
+      <div className="pop__row">
+        <span className="sub" style={{ flex: 'none' }}>
+          播放
+        </span>
+        <div className="seg seg--small" role="radiogroup" aria-label="播放哪一手" style={{ flex: 1 }}>
+          {(['both', 'right', 'left'] as Hands[]).map((h) => (
+            <button key={h} role="radio" aria-checked={hands === h} onClick={() => onHands(h)} style={{ flex: 1 }}>
+              <HandsIcon hands={h} />
+              {h === 'both' ? '雙手' : h === 'right' ? '右手' : '左手'}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="pop__scrim" onClick={onClose} />
     </div>
@@ -1182,6 +1420,44 @@ function TransposePop({ score, value, onChange, onClose }: { score: Score; value
         </button>
       )}
       <div className="pop__scrim" onClick={onClose} />
+    </div>
+  );
+}
+
+/** Floating over the score while 跟彈 is on: where it thinks you are, and that it hears you. */
+function FollowChip({ follow, onOpen, onStop, lines }: { follow: ReturnType<typeof useFollow>; onOpen: () => void; onStop: () => void; lines: boolean }) {
+  const info = follow.info;
+  const dot = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (info.status !== 'on') return;
+    let raf = 0;
+    const loop = () => {
+      const l = follow.level();
+      if (dot.current) dot.current.style.setProperty('--lv', String(Math.max(0, Math.min(1, l))));
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [info.status, follow]);
+  const text =
+    info.status === 'starting'
+      ? '準備跟彈…'
+      : info.status === 'error'
+        ? (info.error ?? '跟彈打不開')
+        : lines
+          ? [info.measure ? `第 ${info.measure} 小節` : '跟彈中', info.accuracy !== null ? `${Math.round(info.accuracy * 100)}%` : ''].filter(Boolean).join(' · ')
+          : [`跟彈中${info.measure ? ` · 第 ${info.measure} 小節` : ''}`, info.round > 1 || info.accuracy !== null ? `第 ${info.round} 輪` : '', info.accuracy !== null ? `${Math.round(info.accuracy * 100)}%` : '']
+              .filter(Boolean)
+              .join(' · ');
+  return (
+    <div className={`follow-chip${info.status === 'error' ? ' follow-chip--error' : ''}${lines ? ' follow-chip--lines' : ''}`} role="status" aria-live="polite">
+      <button className="follow-chip__main" onClick={onOpen} aria-label={`${text}，打開練習模式`}>
+        {info.status === 'on' && <span ref={dot} className={`follow-chip__dot${info.input === 'midi' ? ' follow-chip__dot--midi' : ''}`} aria-hidden="true" />}
+        <span className="ellipsis">{text}</span>
+      </button>
+      <button className="follow-chip__x" onClick={onStop} aria-label={info.status === 'error' ? '關閉' : '停止跟彈'}>
+        <IconClose size={16} />
+      </button>
     </div>
   );
 }

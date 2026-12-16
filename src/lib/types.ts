@@ -120,6 +120,20 @@ export type Progress = SyncFields & {
   speed?: number | null;
   hands?: Hands | null;
   lyrics?: boolean | null;
+  /** 練習: the A–B stretch, auto slow-down and which hand score following listens to. */
+  practice?: PracticePrefs | null;
+};
+
+export type PracticePrefs = {
+  /** A–B loop, measure numbers (1 = first measure). */
+  a?: number | null;
+  b?: number | null;
+  /** 循環時自動降速: start slower and speed up after each round played right. */
+  slow?: boolean;
+  /** Current practice tempo, percent of the score's (auto slow-down). */
+  pct?: number | null;
+  /** Hand(s) score following listens to. */
+  listen?: Hands | null;
 };
 
 /** Per-score metronome: tempo and meter come from the score, these adjust it. */
@@ -202,6 +216,26 @@ export type Session = SyncFields & {
   startedAt: number;
   durationSec: number;
   pages: number[];
+  /** What score following heard in this sitting, if it was on. */
+  practice?: PracticeLog | null;
+};
+
+export type PracticeLog = {
+  /** Rounds played through (the A–B stretch, or the whole piece). */
+  rounds: number;
+  /** Of those, played right (at least 90 % of the notes). */
+  clean: number;
+  /** Notes (from the microphone: chords and notes) played right, missed, and wrong keys (MIDI only). */
+  correct: number;
+  missed: number;
+  wrong: number;
+  /** Mistakes per measure number: [right hand, left hand]. */
+  err: Record<string, [number, number]>;
+  /** The A–B stretch practised, if any. */
+  loop?: [number, number] | null;
+  input: 'mic' | 'midi';
+  /** Auto slow-down: practice tempo (percent) at the end. */
+  pct?: number | null;
 };
 
 /** Local blob store. Not a synced record: blobs live in Supabase Storage. */
