@@ -1,8 +1,11 @@
 name: Deploy エルマ MCP
 
-# Puts the エルマ MCP server (src/mcp → supabase/functions/elma-mcp) and its
-# table (supabase/migrations/0002_mcp.sql) on the Supabase project, so Claude
-# can connect through 設定 › Claude 連線.
+# Puts the Supabase side of エルマ on the project:
+#   - the エルマ MCP server (src/mcp → supabase/functions/elma-mcp), so Claude
+#     can connect through 設定 › Claude 連線;
+#   - the Google 雲端硬碟 backup server (src/backup → supabase/functions/elma-backup)
+#     and its every-10-minutes schedule;
+#   - their tables (supabase/migrations/0002+).
 #
 # One-time setup (README › Claude 連線): a Supabase access token scoped to
 # this project, saved as the secret SUPABASE_ACCESS_TOKEN of the environment
@@ -14,6 +17,7 @@ on:
     branches: [main]
     paths:
       - 'src/mcp/**'
+      - 'src/backup/**'
       - 'src/lib/music/**'
       - 'src/lib/types.ts'
       - 'supabase/**'
@@ -88,7 +92,7 @@ jobs:
         with:
           version: ${{ env.SUPABASE_CLI }}
 
-      - name: Deploy the function
+      - name: Deploy the functions
         if: steps.token.outputs.ready == 'true'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -97,6 +101,9 @@ jobs:
           # --no-verify-jwt: Claude signs in with the personal link token,
           # which the function checks itself; it never has a Supabase session.
           supabase functions deploy elma-mcp --remote="$PROJECT_REF" --no-verify-jwt --use-api --yes
+          # Google's redirect and pg_cron reach elma-backup without a Supabase
+          # session; it checks the app's sign-in itself.
+          supabase functions deploy elma-backup --remote="$PROJECT_REF" --no-verify-jwt --use-api --yes
 
       - name: Check it answers
         if: steps.token.outputs.ready == 'true'
@@ -119,3 +126,26 @@ jobs:
           if grep -q 'PGRST205' /tmp/t.out; then echo "::error::The app cannot see the table mcp_tokens yet: $(head -c 300 /tmp/t.out)"; exit 1; fi
           echo "### エルマ MCP is live" >> "$GITHUB_STEP_SUMMARY"
           echo "Make a link in エルマ: 設定 › Claude 連線 (server $url)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the backup server answers
+        if: steps.token.outputs.ready == 'true'
+        run: |
+          url="https://$PROJECT_REF.supabase.co/functions/v1/elma-backup"
+          for i in 1 2 3 4 5 6; do
+            body=$(curl -sS "$url" || true)
+            case "$body" in *"エルマ 備份"*) break ;; esac
+            echo "not answering yet ($i): ${body:0:200}"
+            sleep 10
+          done
+          case "$body" in *"エルマ 備份"*) ;; *) echo "::error::The backup function does not answer at $url"; exit 1 ;; esac
+          echo "$body"
+          # The app's calls need a sign-in.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "$url/status")
+          [ "$code" = 401 ] || { echo "::error::Expected 401 without a sign-in, got $code"; exit 1; }
+          echo "### Google 雲端硬碟備份" >> "$GITHUB_STEP_SUMMARY"
+          case "$body" in
+            *"not configured"*)
+              echo "::warning title=Google client missing::Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Supabase › Edge Functions › Secrets (README › Google 雲端硬碟備份)."
+              echo "Waiting for GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in Supabase › Edge Functions › Secrets." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "Ready: connect in エルマ › 設定 › 資料與備份 › Google 雲端硬碟備份." >> "$GITHUB_STEP_SUMMARY" ;;
+          esac

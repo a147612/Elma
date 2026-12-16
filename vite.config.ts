@@ -41,6 +41,8 @@ export default defineConfig({
         globIgnores: ['pdfjs/**'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // A real page (Google's consent screen links to it), not an app route.
+        navigateFallbackDenylist: [/privacy\.html$/],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.includes('/pdfjs/'),

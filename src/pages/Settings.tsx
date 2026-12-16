@@ -3,6 +3,7 @@ import { useLocation, useSearchParams } from 'react-router';
 import { Switch } from '../components/Bits';
 import { OmrTokenSheet, useOmrReadiness } from '../components/music/Omr';
 import { ClaudeLinkSheet } from '../components/ClaudeLinkSheet';
+import { DriveBackupSheet } from '../components/DriveBackupSheet';
 import { useImport } from '../components/ImportSheet';
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
@@ -12,6 +13,7 @@ import { micSupported } from '../lib/follow/mic';
 import { choosePort, midiAccess, midiSettingsChanged, useMidi, type MidiPort } from '../lib/follow/midi';
 import { NOTE_NAMES_LABEL, setSettings, useSettings, type FollowInput, type NoteNames, type Settings as AppSettings, type ThemePref } from '../lib/settings';
 import { cloudConfigured } from '../lib/sync/supabase';
+import { driveStatus, driveSummary, type DriveStatus } from '../lib/driveBackup';
 import { downloadAll, missingFiles, signIn, signOut, signUp, syncNow, useSyncStatus, type SyncStatus } from '../lib/sync/sync';
 
 const THEMES: [ThemePref, string][] = [
@@ -35,6 +37,8 @@ export function Settings() {
   const [dl, setDl] = useState<{ done: number; total: number } | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [claudeOpen, setClaudeOpen] = useState(false);
+  const [driveOpen, setDriveOpen] = useState(false);
+  const [drive, setDrive] = useState<DriveStatus | null>(null);
   const [omrRev, setOmrRev] = useState(0);
   const omr = useOmrReadiness(`${sync.email}:${omrRev}`);
   const [params, setParams] = useSearchParams();
@@ -53,6 +57,31 @@ export function Settings() {
     else if (!omr.token) setTokenOpen(true);
     document.getElementById('omr')?.scrollIntoView({ block: 'start' });
   }, [params, omr, setParams]);
+
+  // Back from Google's sign-in page (Google 雲端硬碟備份 › 連接).
+  useEffect(() => {
+    const d = params.get('drive');
+    if (!d) return;
+    toast(d === 'ok' ? '已連接 Google 雲端硬碟，第一次備份開始了。' : params.get('msg') || '沒有連上 Google 雲端硬碟。');
+    setParams({}, { replace: true });
+    setDriveOpen(true);
+  }, [params, setParams]);
+
+  useEffect(() => {
+    if (!sync.email) return setDrive(null);
+    let live = true;
+    const load = () =>
+      driveStatus()
+        .then((d) => live && setDrive(d))
+        .catch(() => live && setDrive(null));
+    void load();
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [sync.email]);
 
   useEffect(() => {
     void navigator.storage?.estimate?.().then((e) => e.usage !== undefined && setUsage(bytes(e.usage)));
@@ -187,6 +216,15 @@ export function Settings() {
               <SyncValue sync={sync} />
             </button>
           )}
+          {cloudConfigured && (
+            <button className="settings-row" onClick={() => (sync.email ? setDriveOpen(true) : setAccount(true))}>
+              <span>
+                Google 雲端硬碟備份
+                <span className="hint">{sync.email ? '每天自動備份' : '要先登入雲端同步'}</span>
+              </span>
+              <DriveValue signedIn={!!sync.email} drive={drive} />
+            </button>
+          )}
           {sync.email && missing !== null && missing > 0 && (
             <button className="settings-row" onClick={fetchAll} disabled={!!dl}>
               <span>
@@ -218,7 +256,7 @@ export function Settings() {
           )}
         </div>
         <p className="form-caption" style={{ marginTop: 8 }}>
-          匯出 PDF／圖片在每份琴譜的「資訊」裡。Google 雲端硬碟備份之後加入。
+          雲端同步讓每台裝置都有同一份琴譜庫；Google 雲端硬碟備份另外每天在你自己的雲端硬碟留一份，可以挑一天還原。匯出 PDF／圖片在每份琴譜的「資訊」裡。
         </p>
       </section>
 
@@ -245,6 +283,7 @@ export function Settings() {
       {account && <AccountSheet onClose={() => setAccount(false)} />}
       {tokenOpen && <OmrTokenSheet onClose={() => setTokenOpen(false)} onSaved={() => setOmrRev((r) => r + 1)} />}
       {claudeOpen && <ClaudeLinkSheet onClose={() => setClaudeOpen(false)} />}
+      {driveOpen && <DriveBackupSheet onClose={() => setDriveOpen(false)} onChange={setDrive} />}
     </div>
   );
 }
@@ -353,6 +392,17 @@ function FollowSection({ s }: { s: AppSettings }) {
 
 function pickName(ports: MidiPort[], id: string | null): string {
   return choosePort(ports, id)?.name ?? '—';
+}
+
+function DriveValue({ signedIn, drive }: { signedIn: boolean; drive: DriveStatus | null }) {
+  if (!signedIn) return <span className="value">先登入 ›</span>;
+  const { text, tone } = driveSummary(drive);
+  return (
+    <span className="value">
+      {tone && <span className={`sync-dot sync-dot--${tone}`} />}
+      {drive && !drive.connected && !drive.reconnect && drive.configured ? '連接 ›' : `${text} ›`}
+    </span>
+  );
 }
 
 function SyncValue({ sync }: { sync: SyncStatus }) {

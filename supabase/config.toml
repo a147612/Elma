@@ -6,3 +6,8 @@ project_id = "elma"
 [functions.elma-mcp]
 # Claude connects with the personal link token, not a Supabase sign-in.
 verify_jwt = false
+
+[functions.elma-backup]
+# Google sends the browser back to /oauth and pg_cron calls /cron without a
+# Supabase session; the app's own calls are checked inside the function.
+verify_jwt = false
