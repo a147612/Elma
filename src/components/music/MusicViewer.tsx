@@ -66,6 +66,8 @@ type Mode = 'single' | 'spread' | 'lines' | 'scroll';
 type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
 
 const NO_PREFS: PracticePrefs = {};
+/** The first measure drawn on an engraved page. */
+const FIRST_MEASURE = /<g\s+id="([^"]+)"\s+class="measure\b/;
 
 const MAJOR_PC = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const MINOR_PC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
@@ -324,6 +326,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (page > total && eng.status === 'ready') setPage(total);
   }, [page, total, eng.status]);
 
+  /** Where we are, as a measure, for the layout it was read in. */
+  const anchor = useRef<string | null>(null);
+  /** The layout the anchor was last shown in, and on which page (-1: reading line by line). */
+  const settled = useRef<{ key: string; mode: string; page: number; line?: number; moving?: boolean } | null>(null);
+  const relayouts = useRef(0);
   // Pages to draw.
   const [visibleLines, setVisibleLines] = useState<Set<number>>(new Set([1, 2, 3]));
   useEffect(() => {
@@ -338,11 +345,23 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (!el) return;
     const r = el.getBoundingClientRect();
     const next = new Set<number>();
+    let top: HTMLElement | null = null;
     el.querySelectorAll<HTMLElement>('[data-page]').forEach((p) => {
       const b = p.getBoundingClientRect();
+      if (!top && b.bottom > r.top + 40) top = p;
       if (b.bottom > r.top - r.height && b.top < r.bottom + r.height) next.add(Number(p.dataset.page));
     });
     setVisibleLines((v) => (next.size && [...next].some((n) => !v.has(n)) ? new Set([...v, ...next]) : v));
+    // The line being read is where to come back to when the phone is turned upright again.
+    const line = top as HTMLElement | null;
+    const at = settled.current;
+    if (!line || !at || at.page !== -1 || at.key !== eng.layoutKey || eng.status !== 'ready') return;
+    // Still on screen (the last lines cannot scroll up to the top): keep it.
+    const held = anchor.current ? el.querySelector(`[id="${anchor.current}"]`)?.closest('[data-page]')?.getBoundingClientRect() : null;
+    if (held && held.bottom > r.top + 40 && held.top < r.bottom - 40) return;
+    const first = line.querySelector('g.measure')?.id;
+    if (first) anchor.current = first;
+    else at.line = Number(line.dataset.page); // not engraved yet: read once it arrives (below)
   };
   useEffect(() => {
     if (mode === 'lines' || mode === 'scroll') onScroll();
@@ -368,6 +387,65 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       );
     } else setPage(n);
   }
+
+  // Keep the place when the pages are laid out again (rotating, opening the annotation bar,
+  // changing note names): stay on the measure, not on the page number. The anchor only moves
+  // when the reader turns the page or scrolls, so going there and back lands where it started.
+  useEffect(() => {
+    const was = settled.current;
+    if (!was || !anchor.current || eng.status !== 'ready' || was.key === eng.layoutKey) return;
+    const key = eng.layoutKey;
+    const run = ++relayouts.current;
+    const lines = mode === 'lines' || mode === 'scroll';
+    void eng.pageOfMeasure(anchor.current).then((n) => {
+      if (run !== relayouts.current) return;
+      if (n < 1) {
+        settled.current = null; // that measure is gone: start again from what is shown
+        return;
+      }
+      settled.current = { key, mode, page: lines ? -1 : mode === 'spread' ? n - ((n - 1) % 2) : n, moving: !lines };
+      if (!lines || n > 1) reveal(n);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eng.layoutKey, eng.status]);
+  useEffect(() => {
+    if (eng.status !== 'ready') return;
+    const lines = mode === 'lines' || mode === 'scroll';
+    const at = settled.current;
+    if (!at) {
+      if (lines) settled.current = { key: eng.layoutKey, mode, page: -1 };
+      else if (eng.fresh(left)) {
+        const id = FIRST_MEASURE.exec(eng.svg(left) ?? '')?.[1];
+        if (id) {
+          anchor.current = id;
+          settled.current = { key: eng.layoutKey, mode, page: left };
+        }
+      }
+      return;
+    }
+    // Being laid out again (one page ↔ two pages ↔ lines changes first): the effect above moves us.
+    if (at.key !== eng.layoutKey || at.mode !== mode) return;
+    if (at.page === -1) {
+      if (lines && at.line && eng.fresh(at.line)) {
+        const id = FIRST_MEASURE.exec(eng.svg(at.line) ?? '')?.[1];
+        if (id) anchor.current = id;
+        at.line = undefined;
+      }
+      return;
+    }
+    if (lines) return;
+    if (at.moving) {
+      // Until the page we moved to is the one shown, a different page is not the reader turning it.
+      if (at.page === left) at.moving = false;
+      return;
+    }
+    if (at.page === left || !eng.fresh(left)) return;
+    const id = FIRST_MEASURE.exec(eng.svg(left) ?? '')?.[1]; // the reader turned the page
+    if (id) {
+      anchor.current = id;
+      at.page = left;
+    }
+  });
 
   // Remember where we are (first measure of the page) for next time.
   useEffect(() => {
