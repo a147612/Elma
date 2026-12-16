@@ -166,7 +166,7 @@ function PlayTag({ s }: { s: Score }) {
   return null;
 }
 
-function SongRow({ s }: { s: Score }) {
+export function SongRow({ s }: { s: Score }) {
   return (
     <Link to={`/score/${s.id}`} className="song-row">
       <ScoreThumb score={s} />
@@ -273,9 +273,6 @@ function PhoneLibrary(p: ViewProps) {
         {p.category && (
           <div className="banner">
             <CategoryCover category={p.category} />
-            <div className="banner__text">
-              <span style={{ fontSize: 13, opacity: 0.9 }}>{counts.get(p.category.id) ?? 0} 首</span>
-            </div>
             <div className="banner__actions">
               <button className="banner__btn" onClick={() => setEditing(p.category)}>
                 編輯分類

@@ -23,6 +23,7 @@ import {
 } from '../components/Icons';
 import { MetronomePill } from '../components/metronome/MetronomePill';
 import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages';
+import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
 import { VersionsSection } from '../components/VersionsSection';
 import { MusicViewer } from '../components/music/MusicViewer';
@@ -410,6 +411,8 @@ function Viewer({ score }: { score: Score }) {
   };
 
   const [omrOpen, setOmrOpen] = useState(false);
+  const [infoSheet, setInfoSheet] = useState(false);
+  const info = useInfo(score);
   const chips = (
     <LayerChips
       scoreId={score.id}
@@ -447,9 +450,6 @@ function Viewer({ score }: { score: Score }) {
         <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={toggleFavorite} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
           <IconHeart filled={score.favorite} size={21} />
         </button>
-        <button className="icon-btn" aria-label="匯出 PDF 或圖片" onClick={() => setExporting(true)}>
-          <IconShare size={21} />
-        </button>
         {canSpread && mode !== 'scroll' && (
           <button
             className="icon-btn"
@@ -464,7 +464,7 @@ function Viewer({ score }: { score: Score }) {
             <IconSidebar size={21} />
           </button>
         ) : (
-          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setEditing(true)}>
+          <button className="icon-btn" aria-label="琴譜資訊" onClick={() => setInfoSheet(true)}>
             <IconInfo size={21} />
           </button>
         )}
@@ -618,6 +618,19 @@ function Viewer({ score }: { score: Score }) {
         </div>
       )}
 
+      {infoSheet && (
+        <Sheet title="琴譜資訊" onClose={() => setInfoSheet(false)}>
+          <div className="info-sheet">
+            <InfoBody
+              score={score}
+              rows={info.rows}
+              onEdit={() => (setInfoSheet(false), setEditing(true))}
+              onExport={() => (setInfoSheet(false), setExporting(true))}
+              download={info.download}
+            />
+          </div>
+        </Sheet>
+      )}
       {editing && <EditScoreSheet score={score} onClose={() => setEditing(false)} />}
       {omrOpen && <OmrSheet score={score} onClose={() => setOmrOpen(false)} />}
       {exporting && <ExportSheet score={score} current={shownPages} pages={annPages} hidden={hidden} onClose={() => setExporting(false)} />}
@@ -625,21 +638,8 @@ function Viewer({ score }: { score: Score }) {
   );
 }
 
-export function InfoPanel({
-  score,
-  tab,
-  onTab,
-  onEdit,
-  onExport,
-  annotTools,
-}: {
-  score: Score;
-  tab: 'info' | 'annot' | 'practice';
-  onTab: (t: 'info' | 'annot' | 'practice') => void;
-  onEdit: () => void;
-  onExport: () => void;
-  annotTools: React.ReactNode;
-}) {
+/** The facts shown in 琴譜資訊 for a PDF / image score, and its download. */
+function useInfo(score: Score): { rows: [string, React.ReactNode][]; download: () => void } {
   const cats = useCategories() ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const download = async () => {
@@ -668,6 +668,25 @@ export function InfoPanel({
     ['標籤', score.tags.join('、')],
     ['頁數', `${score.pageCount} 頁`],
   ];
+  return { rows, download: () => void download() };
+}
+
+export function InfoPanel({
+  score,
+  tab,
+  onTab,
+  onEdit,
+  onExport,
+  annotTools,
+}: {
+  score: Score;
+  tab: 'info' | 'annot' | 'practice';
+  onTab: (t: 'info' | 'annot' | 'practice') => void;
+  onEdit: () => void;
+  onExport: () => void;
+  annotTools: React.ReactNode;
+}) {
+  const { rows, download } = useInfo(score);
   return (
     <aside className="side-panel" aria-label={tab === 'annot' ? '標註' : '琴譜資訊'}>
       <div className="seg" role="tablist" aria-label="側邊面板">

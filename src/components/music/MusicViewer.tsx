@@ -52,7 +52,7 @@ import { MARKS, MusicPage, PICKABLE } from './MusicPage';
 import { useEngraving, type MusicLayout } from './useEngraving';
 import { CreateVersionSheet } from '../VersionsSection';
 import { Sheet } from '../Sheet';
-import { OmrSheet, OmrStatusChip } from './Omr';
+import { OmrSheet, OmrStatusChip, ViewSwitch } from './Omr';
 import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
 import { PageButton, PageJumpSheet } from '../viewer/PageJump';
 import { musicFrom, scoreMeta } from '../../lib/scoreText';
@@ -254,7 +254,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     return () => ro.disconnect();
   }, [mode, showPanel]);
 
-  const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : layout === 'phone' ? 6.6 : layout === 'tablet' ? 8.4 : 9.4;
   const musicLayout: MusicLayout | null = !stage.w
     ? null
     : mode === 'lines'
@@ -264,6 +263,9 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         : mode === 'spread'
           ? { kind: 'pages', w: (stage.w - 16) / 2, h: stage.h }
           : { kind: 'pages', w: Math.min(stage.w, stage.h * 0.9), h: stage.h };
+  // The staff size follows the page width: a narrow page (a phone, or one half
+  // of a two-page spread) gets smaller notes, so a line still holds a few measures.
+  const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : musicLayout ? Math.round(Math.min(9.4, Math.max(6.4, 5.2 + musicLayout.w / 260)) * 10) / 10 : 6.6;
 
   const eng = useEngraving({
     scoreId: score.id,
@@ -898,11 +900,14 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       editing={annotating}
       always
       before={
-        mode === 'lines' && (
-          <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
-            放大一行
-          </button>
-        )
+        <>
+          {onOriginal && !editing && !annotating && <ViewSwitch score={score} view="music" />}
+          {mode === 'lines' && (
+            <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
+              放大一行
+            </button>
+          )}
+        </>
       }
       after={
         <>
@@ -911,11 +916,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             <button className="layer-chip" aria-pressed={lyrics} onClick={() => void updateProgress(score.id, { lyrics: !lyrics })}>
               <span className="layer-chip__dot" style={{ background: 'var(--warm)' }} />
               歌詞
-            </button>
-          )}
-          {onOriginal && (
-            <button className="layer-chip" onClick={onOriginal} title="看原本的 PDF／圖片">
-              原譜
             </button>
           )}
         </>

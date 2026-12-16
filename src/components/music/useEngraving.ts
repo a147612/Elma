@@ -77,10 +77,18 @@ export function layoutOptions(layout: MusicLayout, staffPx: number): VerovioOpti
     // Encoded system breaks come from a printed page; a phone needs its own.
     breaks: 'auto',
     pageMarginTop: 40,
-    pageMarginBottom: 30,
+    // Room for the page number under the last line (26 px on screen).
+    pageMarginBottom: Math.max(30, Math.round(26 * k)),
     pageMarginLeft: 40,
     pageMarginRight: 40,
-    justifyVertically: false,
+    // Lines spread out to fill the page, so it does not end in a blank strip
+    // (Verovio only stretches a page that is already mostly full). Only the
+    // gaps between lines grow: the two hands of a line stay together.
+    justifyVertically: !tall,
+    justificationSystem: 1,
+    justificationStaff: 0,
+    justificationBraceGroup: 0,
+    justificationBracketGroup: 0,
   };
 }
 

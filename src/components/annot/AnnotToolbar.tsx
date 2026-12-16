@@ -62,33 +62,35 @@ function Panel(p: Props) {
 function Bar(p: Props) {
   return (
     <div className="annot-bar" role="toolbar" aria-label="標註工具">
-      <div className="annot-bar__row">
+      <div className="annot-bar__top">
         <UndoRedo {...p} />
-        <div className="annot-tools annot-tools--scroll">
-          <ToolButtons />
+        <div className="annot-tools annot-tools--icons">
+          <ToolButtons icons />
         </div>
-        <button className="annot-done" onClick={p.onDone}>
-          完成
-        </button>
+        <div className="annot-bar__end">
+          {p.page && p.page.total > 1 && (
+            <div className="annot-pager">
+              <button className="icon-btn" aria-label="上一頁" onClick={p.page.prev} disabled={p.page.cur <= 1}>
+                <IconBack size={18} />
+              </button>
+              <span>
+                {p.page.cur}/{p.page.total}
+              </span>
+              <button className="icon-btn" aria-label="下一頁" onClick={p.page.next} disabled={p.page.cur >= p.page.total}>
+                <IconForward size={18} />
+              </button>
+            </div>
+          )}
+          <button className="annot-done" onClick={p.onDone}>
+            完成
+          </button>
+        </div>
       </div>
-      <div className="annot-bar__row">
+      <div className="annot-bar__row annot-bar__options">
         <div className="annot-options-scroll">
           <Options palette={p.palette} inline />
           <PencilChip />
         </div>
-        {p.page && (
-          <div className="annot-pager">
-            <button className="icon-btn" aria-label="上一頁" onClick={p.page.prev} disabled={p.page.cur <= 1}>
-              <IconBack size={18} />
-            </button>
-            <span>
-              {p.page.cur}/{p.page.total}
-            </span>
-            <button className="icon-btn" aria-label="下一頁" onClick={p.page.next} disabled={p.page.cur >= p.page.total}>
-              <IconForward size={18} />
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -107,17 +109,74 @@ function UndoRedo({ canUndo, canRedo, onUndo, onRedo }: Props) {
   );
 }
 
-function ToolButtons() {
+function ToolButtons({ icons }: { icons?: boolean }) {
   const t = useTools();
+  const settings = useSettings();
   return (
     <>
       {TOOLS.map(({ id, label }) => (
-        <button key={id} className="annot-tool" aria-pressed={t.tool === id} onClick={() => setTools({ tool: id })}>
-          {label}
+        <button key={id} className="annot-tool" aria-pressed={t.tool === id} aria-label={icons ? label : undefined} onClick={() => setTools({ tool: id })}>
+          <ToolIcon tool={id} name={noteNamesOf(settings.noteNames)[0]} />
+          <span className="annot-tool__label">{label}</span>
         </button>
       ))}
     </>
   );
+}
+
+/** One small drawing per tool, so all nine fit in a row on a phone without scrolling. */
+function ToolIcon({ tool, name }: { tool: Tool; name: string }) {
+  const svg = (body: React.ReactNode) => (
+    <svg className="annot-tool__icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {body}
+    </svg>
+  );
+  switch (tool) {
+    case 'pen':
+      return svg(
+        <>
+          <path d="M4 20l1-4.2L16.4 4.4a2.1 2.1 0 0 1 3 3L8.2 19z" />
+          <path d="m14.6 6.2 3 3" />
+        </>,
+      );
+    case 'highlighter':
+      return svg(
+        <>
+          <path d="m14.5 3.5 6 6-7.5 7.5H9.5L8 15.5V12z" />
+          <path d="M8.6 16.4 6 19h3.5l1.3-1.3" />
+          <path d="M13.5 20.5h7" />
+        </>,
+      );
+    case 'box':
+      return svg(<rect x="3.5" y="6.5" width="17" height="11" rx="2.5" />);
+    case 'finger':
+      return <span className="annot-tool__glyph garamond">1</span>;
+    case 'name':
+      return <span className="annot-tool__glyph annot-tool__glyph--name">{name}</span>;
+    case 'text':
+      return <span className="annot-tool__glyph garamond">Aa</span>;
+    case 'cover':
+      return svg(
+        <>
+          <rect x="3" y="8.5" width="18" height="7" rx="1" />
+          <path d="M8.5 8.5 6 15.5M13.5 8.5 11 15.5M18.5 8.5 16 15.5" />
+        </>,
+      );
+    case 'eraser':
+      return svg(
+        <>
+          <path d="m7.5 20-3.6-3.6a2 2 0 0 1 0-2.8l9.2-9.2a2 2 0 0 1 2.8 0l3.7 3.7a2 2 0 0 1 0 2.8L11.5 20z" />
+          <path d="M7.5 20H20M8.8 9.3l5.9 5.9" />
+        </>,
+      );
+    case 'lasso':
+      return svg(
+        <>
+          <ellipse cx="12" cy="10" rx="8.5" ry="6" strokeDasharray="3 2.7" />
+          <path d="M7.5 15.2c.4 1.8-.3 3.4-1.8 4.8" />
+        </>,
+      );
+  }
 }
 
 function Colors({ value, onPick, palette, only }: { value: InkColor; onPick: (c: InkColor) => void; palette: Palette; only?: InkColor[] }) {

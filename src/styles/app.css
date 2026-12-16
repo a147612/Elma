@@ -3742,3 +3742,510 @@ button.beat-dot {
 .switch input:disabled + span {
   opacity: 0.45;
 }
+
+/* ==== Design review (v0.7) ======================================================= */
+
+/* ---- 標註工具列: every tool visible at once, as a drawing with a small label ---- */
+.annot-tool {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+}
+.annot-tool__icon {
+  flex: none;
+}
+.annot-tool__glyph {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1;
+}
+.annot-tool__glyph--name {
+  font-size: 14px;
+  font-weight: 500;
+}
+.annot-tool__label {
+  font-size: 11px;
+  line-height: 1.1;
+}
+.annot-tools--grid .annot-tool {
+  height: 60px;
+}
+.annot-bar {
+  padding: 6px 8px 8px;
+  gap: 6px;
+}
+.annot-bar__top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'undo . end'
+    'tools tools tools';
+  align-items: center;
+  row-gap: 4px;
+}
+.annot-bar__top .annot-undo {
+  grid-area: undo;
+}
+.annot-bar__end {
+  grid-area: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.annot-tools--icons {
+  grid-area: tools;
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 2px;
+}
+.annot-tools--icons .annot-tool {
+  height: 50px;
+  border: none;
+  border-radius: 12px;
+}
+.annot-tools--icons .annot-tool__label {
+  font-size: 10px;
+  color: var(--sub);
+}
+.annot-tools--icons .annot-tool[aria-pressed='true'] .annot-tool__label {
+  color: inherit;
+}
+.annot-bar__options {
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.annot-bar__options:has(.annot-options-scroll:empty) {
+  display: none;
+}
+.annot-options-scroll {
+  gap: 14px;
+}
+.annot-options-scroll .annot-color {
+  width: 30px;
+  height: 30px;
+}
+/* A wide bar (tablet, phone on its side) keeps everything in one row. */
+@media (min-width: 700px) {
+  .annot-bar__top {
+    grid-template-areas: 'undo tools end';
+    column-gap: 10px;
+  }
+  .annot-tools--icons {
+    grid-template-columns: repeat(9, minmax(52px, 72px));
+    justify-content: center;
+  }
+}
+
+/* ---- pressing gives feedback -------------------------------------------------------
+   iOS shows nothing on a tap (the grey tap highlight is off), so every control
+   answers the finger itself: buttons dip, rows and tiles tint. */
+.btn,
+.icon-btn,
+.chip,
+.layer-chip,
+.hero__primary,
+.viewer__barbtn,
+.annot-tool,
+.annot-done,
+.annot-key,
+.metro-step,
+.metro-pill__step,
+.metro-pill__play,
+.page-jump__page,
+.practice-spot,
+.heat-cell,
+.banner__btn,
+.cat-add,
+.import-choice,
+.view-switch button,
+.seg button {
+  transition:
+    transform 0.09s ease-out,
+    opacity 0.09s ease-out,
+    background-color 0.12s;
+}
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.chip:active,
+.layer-chip:active,
+.hero__primary:active,
+.viewer__barbtn:active:not(:disabled),
+.annot-tool:active,
+.annot-done:active,
+.annot-key:active,
+.metro-step:active,
+.metro-pill__step:active,
+.metro-pill__play:active,
+.page-jump__page:active,
+.banner__btn:active,
+.cat-add:active,
+.import-choice:active {
+  transform: scale(0.96);
+  opacity: 0.78;
+}
+.seg button:active,
+.view-switch button:active,
+.heat-cell:active {
+  opacity: 0.6;
+}
+.song-row,
+.settings-row,
+.recent,
+.cat-tile,
+.song-card,
+.day__songs a,
+.practice-spot,
+.metro-row__head,
+.pop__item,
+.sidebar__row,
+.tabbar a {
+  transition: opacity 0.09s ease-out;
+}
+a.song-row:active,
+button.settings-row:active,
+a.settings-row:active,
+.recent:active,
+.cat-tile:active,
+.song-card:active,
+.day__songs a:active,
+.practice-spot:active,
+button.metro-row__head:active:not(:disabled),
+.sidebar__row:active,
+.tabbar a:active {
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- small controls get a finger-sized touch area (the drawing stays small) ---- */
+.annot-color,
+.annot-pager .icon-btn,
+.annot-undo .icon-btn,
+.metro-pill__step,
+.metro-pill__more,
+.metro-pill > .icon-btn,
+button.beat-dot,
+.chip--small,
+.layer-chip,
+.viewer__pages,
+.follow-chip__x,
+.link-btn {
+  position: relative;
+}
+.annot-color::after,
+.annot-pager .icon-btn::after,
+.metro-pill__step::after,
+.metro-pill__more::after,
+.metro-pill > .icon-btn::after,
+.chip--small::after,
+.layer-chip::after,
+.link-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+button.beat-dot::after {
+  content: '';
+  position: absolute;
+  inset: -13px -7px;
+}
+.viewer__pages::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
+}
+.seg button,
+.annot-seg button {
+  height: 36px;
+}
+.seg--small button {
+  height: 32px;
+}
+.select {
+  min-height: 40px;
+  padding: 6px 4px;
+}
+.pop .btn--small {
+  min-width: 44px;
+  height: 40px;
+  border-radius: 20px;
+}
+
+/* ---- 樂譜 ｜ 原譜 ------------------------------------------------------------------ */
+.view-switch {
+  flex: none;
+  display: inline-flex;
+  height: 34px;
+  padding: 2px;
+  border-radius: 17px;
+  background: var(--chip);
+  margin-right: auto;
+}
+.view-switch button {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 13px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.view-switch button[aria-selected='true'] {
+  background: var(--seg);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.viewer__head .view-switch {
+  margin-right: 4px;
+}
+.viewer__chips .layer-chips {
+  width: 100%;
+}
+
+/* ---- 跟彈中: its own line, so the other chips are never pushed off screen ---- */
+.viewer__chips--follow {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.viewer__chips--follow .follow-chip {
+  flex: 1 1 100%;
+}
+.viewer__chips--follow .follow-chip__main {
+  flex: 1;
+}
+.viewer__chips--follow .layer-chips {
+  flex: 1 1 100%;
+}
+
+/* ---- full-screen reading hides the chips too ---------------------------------- */
+.viewer__chips {
+  transition:
+    opacity 0.18s,
+    transform 0.18s;
+}
+.viewer--chromeless .viewer__chips {
+  opacity: 0;
+  transform: translateY(-12px);
+  pointer-events: none;
+}
+
+/* ---- 練習模式: the start button is a real footer, never on top of the content ---- */
+.sheet__body .practice:not(.practice--panel) .practice__actions {
+  bottom: -16px;
+  margin: 0 -20px -16px;
+  padding: 12px 20px calc(14px + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  z-index: 2;
+}
+
+/* ---- 節拍器: 開始 stays within reach however long the settings are ---------------- */
+.metro-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 12px 0;
+  margin-bottom: -12px;
+  background: linear-gradient(to top, var(--bg) 84%, transparent);
+}
+.shell--phone .metro-actions {
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom));
+}
+.sheet__body .metro-actions {
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding-bottom: calc(14px + var(--safe-bottom));
+}
+
+/* ---- inputs that had the browser's own look ----------------------------------- */
+.page-jump__row input {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 16px;
+  outline: none;
+}
+.page-jump__row input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* ---- 首頁: one card, one tap; where you stopped is said once ---------------------- */
+.hero--link {
+  text-decoration: none;
+}
+.hero__progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hero__progress .hero__bar {
+  flex: 1;
+}
+.hero--link:active .hero__primary {
+  transform: scale(0.97);
+  opacity: 0.8;
+}
+@media (min-width: 700px) {
+  .hero--link .hero__primary {
+    align-self: flex-start;
+    min-width: 300px;
+    padding: 0 28px;
+  }
+}
+/* 夜空: the card is a patch of night sky with a moon, not a slab of gold. */
+[data-theme='dark'] .hero {
+  background: linear-gradient(165deg, #22335f 0%, #17223f 70%);
+  color: var(--ink);
+  border: 1px solid #2f3e68;
+}
+[data-theme='dark'] .hero__rings {
+  color: var(--accent);
+  opacity: 0.7;
+}
+[data-theme='dark'] .hero__rings circle:last-child {
+  fill: var(--accent);
+  fill-opacity: 0.16;
+}
+[data-theme='dark'] .hero__bar {
+  background: rgba(236, 229, 213, 0.16);
+}
+[data-theme='dark'] .hero__bar > div {
+  background: var(--accent);
+}
+[data-theme='dark'] .hero__primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---- 日記: month calendar, and practice details as small tags ---------------------- */
+.cal {
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cal__head .icon-btn:disabled {
+  opacity: 0.25;
+}
+.cal__title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.cal__title .serif {
+  font-weight: 700;
+  font-size: 16px;
+}
+.cal__title .sub {
+  font-size: 12px;
+}
+.cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  justify-items: center;
+  row-gap: 4px;
+}
+.cal__w {
+  font-size: 11px;
+  color: var(--sub);
+  height: 20px;
+}
+.cal__day {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--sub);
+  font-family: var(--font-garamond);
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cal__day--1 {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+}
+.cal__day--2 {
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--ink);
+}
+.cal__day--3 {
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+  color: var(--on-accent);
+}
+.cal__day--4 {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.cal__day.is-today {
+  box-shadow: 0 0 0 1.5px var(--warm);
+}
+.day__songs {
+  gap: 8px;
+}
+.day__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.day__tags span {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  background: var(--chip);
+  color: var(--sub);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* ---- 搜尋: results show while typing ------------------------------------------------- */
+.search-results {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.search-results .song-list {
+  width: 100%;
+}
+.search-results p {
+  margin: 6px 0;
+  font-size: 14px;
+  line-height: 1.6;
+}

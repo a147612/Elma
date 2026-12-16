@@ -49,32 +49,28 @@ export function Home() {
           {cur ? (() => {
             const pos = placeOf(cur.score, cur.p);
             return (
-            <section className="hero" aria-label="繼續練習">
+            <Link to={`/score/${cur.score.id}`} className="hero hero--link" aria-label={`繼續練習 ${cur.score.title}，從第 ${pos.at} ${pos.unit}`}>
               <Rings />
               <div className="hero__top">
                 <span>繼續練習</span>
-                <span>
-                  第 {pos.at} / {pos.total} {pos.unit}
-                </span>
+                <span>{dayAndTime(cur.p.lastOpenedAt)}</span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <h2>{cur.score.title}</h2>
                 <p>{heroMeta(cur.score)}</p>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="hero__progress">
                 <div className="hero__bar">
                   <div style={{ width: `${Math.round((pos.at / Math.max(1, pos.total)) * 100)}%` }} />
                 </div>
-                <p style={{ fontSize: 12 }}>
-                  上次停在第 {pos.at} {pos.unit} · {dayAndTime(cur.p.lastOpenedAt)}
-                </p>
+                <span>
+                  {pos.at} / {pos.total} {pos.unit}
+                </span>
               </div>
-              <div className="hero__actions">
-                <Link to={`/score/${cur.score.id}`} className="hero__primary">
-                  <IconPlay size={16} />從第 {pos.at} {pos.unit}繼續
-                </Link>
-              </div>
-            </section>
+              <span className="hero__primary">
+                <IconPlay size={16} />從第 {pos.at} {pos.unit}繼續
+              </span>
+            </Link>
             );
           })() : (
             <section className="hero" aria-label="開始">
