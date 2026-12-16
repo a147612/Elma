@@ -239,6 +239,55 @@ describe('エルマ 建議', () => {
   });
 });
 
+describe('cut versions', () => {
+  it('saves some measures as a new score and leaves the original alone', async () => {
+    const doc = storedMei();
+    const ms = doc.measures().map(idOf);
+    const note = idOf(doc.all('note', doc.measures()[4])[0]);
+    const mine = { id: 'a1', u: 1, t: 'finger', x: 1, y: 1, text: '2', size: 1.8, m: ms[4], n: note };
+    const gone = { id: 'a2', u: 1, t: 'text', x: 1, y: 1, text: 'x', color: 'ink', size: 2, m: ms[2] };
+    const pending = { id: 'a3', u: 1, t: 'finger', x: 0, y: 0, text: '3', size: 1.8, m: ms[4], n: note, s: 1, by: 'elma' };
+    b.records.set('annotation/s1:0', { kind: 'annotation', id: 's1:0', data: { scoreId: 's1', page: 0, items: [mine, gone, pending] }, updated_at: 5, deleted: false });
+    const before = score().music!.file.id;
+
+    const r = await call('make_version', { score_id: 's1', measures: '1-2, 4-8', label: 'TV 版', verses: [1], notes: '前奏＋1 番' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/7 measures, numbered 1–7\. About 0:22 at ♩=76/);
+    const id = /id (\S+),/.exec(r.text)![1];
+    const copy = score(id);
+    expect(copy).toMatchObject({ title: '夜明けの手紙（TV 版）', versionOf: 's1', versionLabel: 'TV 版', source: 'musicxml', pageCount: 0, notes: '前奏＋1 番', categoryIds: ['c1'] });
+    expect(copy.music).toMatchObject({ from: 'cut', fixes: 0, measures: 7 });
+    const cut = new MeiDoc(strFromU8(gunzipSync(b.files.get(copy.music!.file.id)!.bytes)));
+    expect(cut.measures().map((m) => m.getAttribute('n'))).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    expect(cut.toString()).not.toMatch(/rptstart|rptend|<ending/);
+    expect(cut.all('verse').every((v) => v.getAttribute('n') === '1')).toBe(true);
+    // 還原 goes back to the cut, as plain MEI text the app can read.
+    expect(strFromU8(b.files.get(copy.music!.original.id)!.bytes)).toBe(cut.toString());
+    // Luke's mark on a kept measure came along; the pending suggestion did not.
+    const items = fromRow<PageAnnotations>(b.records.get(`annotation/${id}:0`)!).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ t: 'finger', m: ms[4], n: note, text: '2' });
+    expect(items[0].id).not.toBe('a1');
+    // The original is as it was.
+    expect(score().music!.file.id).toBe(before);
+    expect(storedMei().measures()).toHaveLength(8);
+
+    const info = await call('get_score', { score_id: id });
+    expect(info.text).toContain('(TV 版 of s1)');
+    expect(info.text).toContain('a cut of another score');
+    const list = await call('list_scores', {});
+    expect(list.text).toContain('[TV 版, musicxml');
+    const read = await call('read_music', { score_id: id, from_measure: 3, to_measure: 3 });
+    expect(read.text).toMatch(/^m3 /);
+  });
+
+  it('explains a measure list it cannot read', async () => {
+    const r = await call('make_version', { score_id: 's1', measures: '1-20' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/No measure 20/);
+  });
+});
+
 describe('import and recognition', () => {
   it('imports an uploaded PDF and recognises it', async () => {
     const prep = await call('prepare_upload', { files: [{ name: 'Butter-Fly 初級.pdf' }] });

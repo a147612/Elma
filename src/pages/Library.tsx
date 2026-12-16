@@ -12,7 +12,7 @@ import { useCategories, useProgressMap, useScores } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
 import { resetFilters, setFilters, setSort, useFilterState } from '../lib/filterStore';
 import { KEY_FILTERS, STATUS_LABEL } from '../lib/music';
-import { scoreMeta } from '../lib/scoreText';
+import { scoreMeta, versionTag } from '../lib/scoreText';
 import {
   LAST_PLAYED_LABEL,
   PAGES_LABEL,
@@ -176,7 +176,7 @@ function SongRow({ s }: { s: Score }) {
           {s.favorite && <IconHeart filled size={13} style={{ color: 'var(--warm)', marginLeft: 6, verticalAlign: -1 }} />}
         </span>
         <span className="song-row__meta ellipsis">
-          {s.versionOf && <span className="version-tag">簡單版</span>}
+          {s.versionOf && <span className="version-tag">{versionTag(s)}</span>}
           <PlayTag s={s} />
           {scoreMeta(s) || pagesText(s)}
         </span>
@@ -199,7 +199,7 @@ function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
       </span>
       <span className="song-card__row">
         <span className="ellipsis">
-          {s.versionOf && <span className="version-tag">簡單版</span>}
+          {s.versionOf && <span className="version-tag">{versionTag(s)}</span>}
           <PlayTag s={s} />
           {scoreMeta(s, ['composer', 'key']) || pagesText(s)}
         </span>

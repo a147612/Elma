@@ -30,6 +30,7 @@ import { idOf, MeiDoc } from '../../lib/music/mei';
 import { jumpOf, type Jump } from '../../lib/music/unfold';
 import { nameFor } from '../../lib/music/view';
 import { useSettings } from '../../lib/settings';
+import { musicFrom } from '../../lib/scoreText';
 import type { Score } from '../../lib/types';
 import { IconCoda, IconCopy, IconRedo, IconSegno, IconUndo } from '../Icons';
 
@@ -302,12 +303,12 @@ export function EditPanel(p: Props) {
           <div className="versions">
             <span className="versions__label">版本</span>
             <div className="versions__row" style={{ cursor: 'default' }}>
-              <span>{p.score.music?.from === 'omr' ? '原譜（辨識結果）' : '匯入的樂譜'}</span>
+              <span>{musicFrom(p.score).base}</span>
               <span className="sub">{p.score.music?.fixes ? `已修 ${p.score.music.fixes} 處` : '還沒修改'}</span>
             </div>
             {!!p.score.music?.fixes && (
               <button className="btn btn--small" onClick={p.onReset}>
-                還原成{p.score.music.from === 'omr' ? '辨識結果' : '匯入時'}
+                還原成{musicFrom(p.score).reset}
               </button>
             )}
           </div>

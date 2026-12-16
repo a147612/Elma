@@ -65,19 +65,22 @@ export type Score = SyncFields & {
   omr?: OmrJob | null;
   // Reserved for later phases; kept optional so older records stay valid.
   musicXmlId?: string | null;
-  /** Id of the score this one is a simplified copy of. */
+  /** Id of the score this one is a simplified copy (簡單版) or a cut (剪輯版) of. */
   versionOf?: string | null;
+  /** What kind of version it is, shown as its tag ("TV 版", "剪輯版"); none = 簡單版. */
+  versionLabel?: string | null;
 };
 
 /**
  * The playable score. `file` is MEI (gzip), the format the engraver and the
  * note editor work on; `original` is the MusicXML as it was recognised or
- * imported, kept so every fix can be undone and for export.
+ * imported (for a cut, the cut's MEI), kept so every fix can be undone and for export.
  */
 export type ScoreMusic = {
   file: FileRef;
   original: FileRef;
-  from: 'omr' | 'import';
+  /** cut: made from some of another score's measures (剪輯版); original is that cut, as MEI. */
+  from: 'omr' | 'import' | 'cut';
   /** Manual fixes so far (已修 N 處). */
   fixes: number;
   /** When it was recognised / imported. */

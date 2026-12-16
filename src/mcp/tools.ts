@@ -5,6 +5,7 @@ import { Library } from './library';
 import { measureList, measuresText, musicSummary } from './musicText';
 import { checkRecognition, startRecognition } from './omr';
 import { addSuggestions, listSuggestions, removeSuggestions, type SuggestionIn } from './suggest';
+import { makeVersion, type CutArgs } from './versions';
 import type { Backend } from './backend';
 
 // The tools Claude sees. Descriptions are written for Claude; results are
@@ -69,7 +70,8 @@ export const TOOLS: Tool[] = [
       const lines = list.map((s) => {
         const play = s.music ? `playable ${s.music.measures ?? '?'} measures, ${s.music.fixes} fixes` : s.omr?.status === 'running' ? 'recognising…' : s.omr?.status === 'failed' ? 'recognition failed' : 'picture only';
         const cs = (s.categoryIds ?? []).map((id) => catName.get(id)).filter(Boolean).join('/');
-        return `- ${s.title}${s.composer ? ` — ${s.composer}` : ''} [${s.source}, ${s.pageCount}p, ${play}${s.difficulty ? `, ★${s.difficulty}` : ''}${cs ? `, ${cs}` : ''}] id ${s.id}`;
+        const ver = s.versionOf ? `${s.versionLabel || '簡單版'}, ` : '';
+        return `- ${s.title}${s.composer ? ` — ${s.composer}` : ''} [${ver}${s.source}, ${s.pageCount}p, ${play}${s.difficulty ? `, ★${s.difficulty}` : ''}${cs ? `, ${cs}` : ''}] id ${s.id}`;
       });
       return [`${list.length} of ${scores.length} scores. Categories: ${cats.map((c) => c.name).join(', ') || 'none'}`, ...lines].join('\n');
     },
@@ -186,6 +188,29 @@ export const TOOLS: Tool[] = [
       const done = applyEdits(doc, ops);
       const saved = await lib.saveMei(score, row, doc.toString(), ops.length);
       return `Saved ${ops.length} edit${ops.length > 1 ? 's' : ''} to “${score.title}” (已修 ${saved.music!.fixes}). The app picks it up on its next sync.\n${done.map((d) => `- ${d}`).join('\n')}`;
+    },
+  },
+  {
+    name: 'make_version',
+    title: 'Save a cut version',
+    description:
+      'Save part of a playable score as a new score in the library (剪輯版): a TV-size version, the chorus alone, a shorter practice version. It has exactly the measures given, in that order, renumbered from 1, and plays straight through: repeats, 1./2. endings and D.S./Coda marks are left out, so write the play order out in `measures` (for a D.S., list those measures again). Key, meter, clef and tempo are carried over where the cut jumps; ties and slurs into measures that no longer follow are dropped. The original score does not change. Luke\'s own marks on the kept measures come along (pending エルマ 建議 do not). Check the joins with read_music and fix them with edit_music.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        score_id: scoreId,
+        measures: { type: 'string', description: 'Measure numbers as read_music shows them, in play order: e.g. "1-53, 108-118".' },
+        title: { type: 'string', description: 'Title of the new score (default: the original title + （label）).' },
+        label: { type: 'string', description: 'Short tag エルマ shows on it instead of 簡單版, ≤12 chars, e.g. "TV 版" (default 剪輯版).' },
+        verses: { type: 'array', items: { type: 'integer' }, description: 'Lyric verses to keep, in order; they become verse 1, 2… (default: all).' },
+        notes: { type: 'string', description: 'Notes shown in 琴譜資訊, e.g. which parts were used (繁體中文).' },
+      },
+      required: ['score_id', 'measures'],
+    },
+    async run(lib, a) {
+      const r = await makeVersion(lib, str(a, 'score_id'), a as unknown as CutArgs);
+      const len = r.seconds ? ` About ${Math.floor(r.seconds / 60)}:${String(r.seconds % 60).padStart(2, '0')} at ♩=${r.bpm}.` : '';
+      return `Saved “${r.score.title}” (id ${r.score.id}, tag ${r.score.versionLabel}): ${r.measures} measures, numbered 1–${r.measures}.${len}${r.marks ? ` Copied ${r.marks} of Luke's marks.` : ''} The app picks it up on its next sync; read_music on the new id to check where the cut joins.`;
     },
   },
   {
