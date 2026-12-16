@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { db } from '../lib/db';
 import type { Score } from '../lib/types';
+import { versionTag } from '../lib/scoreText';
 import { createVersion, versionTitle } from '../lib/versions';
 import { Switch } from './Bits';
 import { IconCopy } from './Icons';
@@ -23,7 +24,7 @@ export function VersionsSection({ score, onNavigate }: { score: Score; onNavigat
   if (!family) return null;
   const rows: { s: Score; label: string }[] = [];
   if (family.root) rows.push({ s: family.root, label: '原譜' });
-  for (const c of family.copies) rows.push({ s: c, label: '簡單版' });
+  for (const c of family.copies) rows.push({ s: c, label: versionTag(c) });
 
   return (
     <div className="versions">
@@ -38,7 +39,7 @@ export function VersionsSection({ score, onNavigate }: { score: Score; onNavigat
             </span>
           </Link>
         ))}
-      {score.versionOf && !family.root && <p className="hint">原譜已經刪除了，這份簡單版還在。</p>}
+      {score.versionOf && !family.root && <p className="hint">原譜已經刪除了，這份{versionTag(score)}還在。</p>}
       <div className="versions__make">
         <span style={{ fontSize: 14, fontWeight: 500 }}>整首簡化</span>
         <span className="hint" style={{ lineHeight: 1.6 }}>

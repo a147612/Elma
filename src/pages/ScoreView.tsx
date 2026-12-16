@@ -738,7 +738,7 @@ export function InfoBody({
           </button>
         )}
         <button className="btn btn--block" onClick={download}>
-          <IconDownload size={18} /> {musicMode ? '下載 MusicXML' : '下載原始檔'}
+          <IconDownload size={18} /> {musicMode ? (score.music?.original.role === 'mei' ? '下載 MEI' : '下載 MusicXML') : '下載原始檔'}
         </button>
       </div>
     </>

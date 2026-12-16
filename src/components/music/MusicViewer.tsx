@@ -43,7 +43,7 @@ import { Sheet } from '../Sheet';
 import { OmrSheet, OmrStatusChip } from './Omr';
 import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
 import { PageButton, PageJumpSheet } from '../viewer/PageJump';
-import { scoreMeta } from '../../lib/scoreText';
+import { musicFrom, scoreMeta } from '../../lib/scoreText';
 import { getBlob } from '../../lib/sync/sync';
 import { resolveSuggestions, SuggestLayer, SuggestPop, SuggestSummary } from './Suggestions';
 
@@ -760,7 +760,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   );
 
   async function doReset() {
-    if (!confirm('把所有修改還原成辨識（匯入）時的樣子？')) return;
+    if (!confirm(`把所有修改還原成${musicFrom(score).reset}的樣子？`)) return;
     try {
       await flush();
       const text = await resetMusic(score);
@@ -1085,7 +1085,7 @@ function MusicInfo({ score, annot, onEdit, onDownload, onExport, onOriginal, onR
     ['速度', score.tempo && `♩ = ${score.tempo}`],
     ['分類', names.join('、')],
     ['標籤', score.tags.join('、')],
-    ['樂譜', score.music ? `${score.music.measures ?? ''} 小節 · ${score.music.from === 'omr' ? '辨識' : '匯入'}${score.music.fixes ? `，已修 ${score.music.fixes} 處` : ''}` : ''],
+    ['樂譜', score.music ? `${score.music.measures ?? ''} 小節 · ${musicFrom(score).what}${score.music.fixes ? `，已修 ${score.music.fixes} 處` : ''}` : ''],
   ];
   return (
     <>

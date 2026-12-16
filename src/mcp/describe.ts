@@ -31,12 +31,12 @@ export function scoreSummary(s: Score, cats: Category[], music: string, pending:
     f('categories', (s.categoryIds ?? []).map((id) => catName.get(id)).filter(Boolean)),
     f('tags', s.tags),
     f('notes', s.notes),
-    `source: ${s.source}, ${s.pageCount} page${s.pageCount === 1 ? '' : 's'}${s.versionOf ? ` (簡單版 of ${s.versionOf})` : ''}`,
+    `source: ${s.source}, ${s.pageCount} page${s.pageCount === 1 ? '' : 's'}${s.versionOf ? ` (${s.versionLabel || '簡單版'} of ${s.versionOf})` : ''}`,
   ];
   if (s.omr?.status === 'running') lines.push(`recognition: running since ${new Date(s.omr.startedAt).toISOString()}`);
   if (s.omr?.status === 'failed') lines.push(`recognition: failed (${s.omr.error ?? ''})`);
   if (s.music) {
-    lines.push(`playable: from ${s.music.from === 'omr' ? 'recognition' : 'MusicXML import'} on ${new Date(s.music.at).toISOString().slice(0, 10)}, 已修 ${s.music.fixes}`);
+    lines.push(`playable: from ${s.music.from === 'omr' ? 'recognition' : s.music.from === 'cut' ? 'a cut of another score' : 'MusicXML import'} on ${new Date(s.music.at).toISOString().slice(0, 10)}, 已修 ${s.music.fixes}`);
     if (music) lines.push(music);
   } else lines.push('playable: no (picture only; recognize_score makes it playable)');
   if (pending || accepted) lines.push(`エルマ 建議: ${pending} waiting, ${accepted} accepted`);
