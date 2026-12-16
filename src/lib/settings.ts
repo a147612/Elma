@@ -3,6 +3,8 @@ import { useSyncExternalStore } from 'react';
 export type ThemePref = 'light' | 'dark' | 'auto';
 export type NoteNames = 'ja' | 'solfege' | 'letter' | 'off';
 export type SpreadPref = 'auto' | 'single';
+/** What score following listens to. auto: a MIDI piano when one is connected, else the microphone. */
+export type FollowInput = 'auto' | 'mic' | 'midi';
 
 export type Settings = {
   theme: ThemePref;
@@ -14,6 +16,14 @@ export type Settings = {
   spread: SpreadPref;
   /** Start 樂譜辨識 right after importing a PDF or photos. */
   omrAuto: boolean;
+  followInput: FollowInput;
+  /** Microphone: 0 only clear, loud notes … 1 every little sound. */
+  micSensitivity: number;
+  /** MIDI input to listen to (id), or null for the first piano found. */
+  midiIn: string | null;
+  /** Play scores on the MIDI piano instead of the built-in 平台鋼琴. */
+  midiOut: boolean;
+  midiOutId: string | null;
 };
 
 export const NOTE_NAMES_LABEL: Record<NoteNames, string> = {
@@ -24,7 +34,18 @@ export const NOTE_NAMES_LABEL: Record<NoteNames, string> = {
 };
 
 const KEY = 'elma.settings';
-const DEFAULTS: Settings = { theme: 'light', noteNames: 'ja', nightPaper: true, spread: 'auto', omrAuto: true };
+const DEFAULTS: Settings = {
+  theme: 'light',
+  noteNames: 'ja',
+  nightPaper: true,
+  spread: 'auto',
+  omrAuto: true,
+  followInput: 'auto',
+  micSensitivity: 0.5,
+  midiIn: null,
+  midiOut: false,
+  midiOutId: null,
+};
 
 function load(): Settings {
   try {

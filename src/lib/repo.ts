@@ -1,6 +1,6 @@
 import { diffItems } from './annot/model';
 import { db, getMeta, setMeta } from './db';
-import type { AnnotItem, AnnotLayer, Category, FileRef, FileRole, PageAnnotations, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
+import type { AnnotItem, AnnotLayer, Category, FileRef, FileRole, PageAnnotations, PracticeLog, PracticePrefs, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
 
 export function newId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -150,7 +150,7 @@ export async function savePage(scoreId: string, page: number): Promise<void> {
 /** Change per-score reading state, keeping everything else in the record. */
 export async function updateProgress(
   scoreId: string,
-  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'lastMeasure'>>,
+  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'lastMeasure' | 'practice'>>,
 ): Promise<void> {
   const cur = await db.progress.get(scoreId);
   const now = stamp();
@@ -174,6 +174,12 @@ export async function setHiddenLayers(scoreId: string, hidden: AnnotLayer[]): Pr
 
 export async function setScoreMetro(scoreId: string, metro: ScoreMetro): Promise<void> {
   await updateProgress(scoreId, { metro });
+}
+
+/** Change 練習 choices for a score, keeping the others. */
+export async function updatePractice(scoreId: string, patch: Partial<PracticePrefs>): Promise<void> {
+  const cur = await db.progress.get(scoreId);
+  await updateProgress(scoreId, { practice: { ...cur?.practice, ...patch } });
 }
 
 // ---- annotations -------------------------------------------------------------------
@@ -284,7 +290,7 @@ export async function reorderCategories(ids: string[]): Promise<void> {
 
 // ---- sessions ----------------------------------------------------------------
 
-export async function addSession(scoreId: string, startedAt: number, durationSec: number, pages: number[]) {
+export async function addSession(scoreId: string, startedAt: number, durationSec: number, pages: number[], practice?: PracticeLog | null) {
   const now = stamp();
   const s: Session = {
     id: newId(),
@@ -292,6 +298,7 @@ export async function addSession(scoreId: string, startedAt: number, durationSec
     startedAt,
     durationSec,
     pages,
+    ...(practice ? { practice } : {}),
     updatedAt: now,
     deleted: 0,
     dirty: 1,

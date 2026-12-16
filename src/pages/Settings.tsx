@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { Switch } from '../components/Bits';
 import { OmrTokenSheet, useOmrReadiness } from '../components/music/Omr';
 import { ClaudeLinkSheet } from '../components/ClaudeLinkSheet';
@@ -8,7 +8,9 @@ import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
 import { useScores } from '../hooks/useLibrary';
 import { bytes, relative } from '../lib/format';
-import { NOTE_NAMES_LABEL, setSettings, useSettings, type NoteNames, type ThemePref } from '../lib/settings';
+import { micSupported } from '../lib/follow/mic';
+import { choosePort, midiAccess, midiSettingsChanged, useMidi, type MidiPort } from '../lib/follow/midi';
+import { NOTE_NAMES_LABEL, setSettings, useSettings, type FollowInput, type NoteNames, type Settings as AppSettings, type ThemePref } from '../lib/settings';
 import { cloudConfigured } from '../lib/sync/supabase';
 import { downloadAll, missingFiles, signIn, signOut, signUp, syncNow, useSyncStatus, type SyncStatus } from '../lib/sync/sync';
 
@@ -18,6 +20,8 @@ const THEMES: [ThemePref, string][] = [
   ['auto', '跟隨系統'],
 ];
 const NAME_ORDER: NoteNames[] = ['ja', 'solfege', 'letter', 'off'];
+const FOLLOW_ORDER: FollowInput[] = ['auto', 'mic', 'midi'];
+const FOLLOW_LABEL: Record<FollowInput, string> = { auto: '自動', mic: '麥克風', midi: '電鋼琴（MIDI）' };
 
 export function Settings() {
   const s = useSettings();
@@ -34,6 +38,12 @@ export function Settings() {
   const [omrRev, setOmrRev] = useState(0);
   const omr = useOmrReadiness(`${sync.email}:${omrRev}`);
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+
+  // From 練習模式's 「跟彈設定」.
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash]);
 
   // Arriving from a score's 「轉成可播放」: go straight to what is missing.
   useEffect(() => {
@@ -126,6 +136,8 @@ export function Settings() {
           </div>
         </div>
       </section>
+
+      <FollowSection s={s} />
 
       <section id="omr">
         <h2 className="form-section-label">樂譜辨識</h2>
@@ -235,6 +247,112 @@ export function Settings() {
       {claudeOpen && <ClaudeLinkSheet onClose={() => setClaudeOpen(false)} />}
     </div>
   );
+}
+
+function FollowSection({ s }: { s: AppSettings }) {
+  const midi = useMidi();
+  const mic = micSupported();
+  const change = (p: Partial<AppSettings>) => {
+    setSettings(p);
+    midiSettingsChanged();
+  };
+  const connect = () => void midiAccess();
+  const midiValue = !midi.supported
+    ? '這個瀏覽器不支援'
+    : midi.status === 'idle'
+      ? '連接 ›'
+      : midi.status === 'asking'
+        ? '連接中…'
+        : midi.status === 'denied'
+          ? '被瀏覽器拒絕'
+          : midi.status === 'error'
+            ? '連接失敗 ›'
+            : midi.inputs.length
+              ? `${pickName(midi.inputs, s.midiIn)}${midi.inputs.length > 1 ? ' ›' : ''}`
+              : '沒有找到裝置';
+  const cycle = (ports: MidiPort[], cur: string | null) => {
+    if (ports.length < 2) return cur;
+    const i = ports.findIndex((p) => p.id === choosePort(ports, cur)?.id);
+    return ports[(i + 1) % ports.length].id;
+  };
+
+  return (
+    <section id="follow">
+      <h2 className="form-section-label">跟彈與電鋼琴</h2>
+      <div className="form-group">
+        <button className="settings-row" onClick={() => change({ followInput: FOLLOW_ORDER[(FOLLOW_ORDER.indexOf(s.followInput) + 1) % FOLLOW_ORDER.length] })}>
+          <span>
+            跟彈時怎麼聽你彈
+            <span className="hint">自動：有接電鋼琴就用它，沒有就用麥克風</span>
+          </span>
+          <span className="value">{FOLLOW_LABEL[s.followInput]} ›</span>
+        </button>
+        <div className="settings-row settings-row--slider">
+          <span>
+            麥克風靈敏度
+            <span className="hint">{mic ? '房間吵或譜自己亂跳就調低；彈小聲聽不到就調高' : '這個瀏覽器不能用麥克風'}</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.1}
+            value={s.micSensitivity}
+            disabled={!mic}
+            aria-label="麥克風靈敏度"
+            onChange={(e) => change({ micSensitivity: Number(e.target.value) })}
+          />
+        </div>
+        <button
+          className="settings-row"
+          disabled={!midi.supported || midi.status === 'asking'}
+          onClick={() => (midi.status === 'ready' ? change({ midiIn: cycle(midi.inputs, s.midiIn) }) : connect())}
+        >
+          <span>
+            電鋼琴（MIDI）
+            <span className="hint">{midi.supported ? '用 USB 線或藍牙接上 Roland FP-40，彈的音最準' : 'iPhone、iPad 沒有 MIDI；請用 Mac 上的 Chrome'}</span>
+          </span>
+          <span className="value value--clip">
+            <span className="ellipsis">{midiValue}</span>
+          </span>
+        </button>
+        <div className="settings-row">
+          <span>
+            播放時用電鋼琴發聲
+            <span className="hint">
+              {s.midiOut && midi.status === 'ready' && midi.outputs.length
+                ? `由 ${pickName(midi.outputs, s.midiOutId)} 彈出來`
+                : '按播放時，琴譜由電鋼琴自己彈出來'}
+            </span>
+          </span>
+          <Switch
+            label="播放時用電鋼琴發聲"
+            checked={s.midiOut}
+            disabled={!midi.supported}
+            onChange={(midiOut) => {
+              change({ midiOut });
+              if (midiOut) connect();
+            }}
+          />
+        </div>
+        {s.midiOut && midi.status === 'ready' && midi.outputs.length > 1 && (
+          <button className="settings-row" onClick={() => change({ midiOutId: cycle(midi.outputs, s.midiOutId) })}>
+            <span>發聲的裝置</span>
+            <span className="value value--clip">
+              <span className="ellipsis">{pickName(midi.outputs, s.midiOutId)} ›</span>
+            </span>
+          </button>
+        )}
+      </div>
+      <p className="form-caption" style={{ marginTop: 8 }}>
+        跟彈：彈琴時譜會跟著你走，快到頁尾就自動翻頁。iPhone 用麥克風聽，放在琴旁邊就好；在 Mac 用 Chrome 接電鋼琴最準，藍牙要先在「音訊 MIDI 設定」配對。
+      </p>
+    </section>
+  );
+}
+
+function pickName(ports: MidiPort[], id: string | null): string {
+  return choosePort(ports, id)?.name ?? '—';
 }
 
 function SyncValue({ sync }: { sync: SyncStatus }) {

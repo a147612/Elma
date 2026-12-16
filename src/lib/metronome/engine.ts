@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
+import { playbackSession } from '../audioSession';
 import { clampBpm, pulsePosition, rampedBpm, type BeatNote, type Ramp } from './meter';
-import { soundBuffer, type Level, type SoundId } from './sounds';
+import { clickFrequencies, soundBuffer, type Level, type SoundId } from './sounds';
 
 // One metronome for the whole app, so it keeps time while you move between
 // the 節拍器 tab and a score. Web Audio schedules each click a little ahead
@@ -68,6 +69,8 @@ let pulse = 0;
 let nextTime = 0;
 let queue: (Tick & { time: number })[] = [];
 let wakeLock: { release(): Promise<void> } | null = null;
+/** Clicks just played or about to be, in performance.now() time: score following ignores them. */
+let clicks: { at: number; freqs: number[] }[] = [];
 
 function audio(): AudioContext {
   if (!ctx) {
@@ -79,17 +82,6 @@ function audio(): AudioContext {
   return ctx;
 }
 
-/** iOS: play through the ringer switch, like a music app. */
-function playbackSession() {
-  const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-  if (s) {
-    try {
-      s.type = 'playback';
-    } catch {
-      /* older iOS */
-    }
-  }
-}
 
 async function keepAwake(on: boolean) {
   try {
@@ -143,6 +135,8 @@ function schedule() {
       src.buffer = soundBuffer(a, c.sound, level);
       src.connect(master!);
       src.start(nextTime);
+      clicks.push({ at: performance.now() + (nextTime - a.currentTime) * 1000, freqs: clickFrequencies(c.sound, level) });
+      if (clicks.length > 12) clicks.shift();
     }
     queue.push({ ...pos, countIn: counting, time: nextTime, at: 0 });
     nextTime += 60 / (bpm * c.sub);
@@ -234,6 +228,11 @@ export const metronome = {
     src.start();
   },
 };
+
+/** Clicks of the last moments (performance.now() ms and their frequencies). */
+export function recentClicks(): readonly { at: number; freqs: number[] }[] {
+  return state.playing ? clicks : [];
+}
 
 export function useMetronome(): MetroState {
   return useSyncExternalStore(

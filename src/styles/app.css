@@ -27,6 +27,17 @@
   --st-learned-fg: #3e6b48;
   --shadow: 0 6px 24px rgba(20, 20, 40, 0.1);
   --shadow-soft: 0 2px 10px rgba(30, 25, 15, 0.06);
+  /* 錯誤熱點: few mistakes … many (練習模式 mockup) */
+  --heat0: #ede5d5;
+  --heat1: #efd3a0;
+  --heat2: #dfa466;
+  --heat3: #bc6834;
+  --heat4: #8a3b1c;
+  --heat-ink0: #6a6459;
+  --heat-ink1: #4a4034;
+  --heat-ink2: #3a2a1c;
+  --heat-ink3: #fff6ea;
+  --heat-ink4: #fff6ea;
   --scrim: rgba(30, 26, 20, 0.32);
 
   --font-sans: -apple-system, 'SF Pro Text', 'PingFang TC', 'Hiragino Sans', 'Noto Sans TC', 'Noto Sans JP', system-ui,
@@ -70,6 +81,16 @@
   --st-learned-fg: #a9d3b2;
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
   --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --heat0: #1e2a47;
+  --heat1: #3f3a44;
+  --heat2: #7a5238;
+  --heat3: #b9733f;
+  --heat4: #f0a868;
+  --heat-ink0: #a0a9bf;
+  --heat-ink1: #d9d2c4;
+  --heat-ink2: #f4ebdd;
+  --heat-ink3: #141a2a;
+  --heat-ink4: #141a2a;
   --scrim: rgba(3, 6, 14, 0.55);
   color-scheme: dark;
 }
@@ -3293,4 +3314,431 @@ button.beat-dot {
   word-break: break-all;
   -webkit-user-select: all;
   user-select: all;
+}
+
+/* ---- 跟彈 and 練習 (phase 4) ------------------------------------------------- */
+
+/* Seven controls on a phone's bottom bar: a little tighter. */
+.music-viewer--phone .music-bar .viewer__barbtn {
+  min-width: 42px;
+  padding: 0 2px;
+}
+.music-viewer--phone .music-bar .bar-stat {
+  min-width: 52px;
+}
+.rail--music .viewer__barbtn {
+  height: 41px;
+}
+.rail--music .play-btn {
+  width: 44px;
+  height: 44px;
+}
+.follow-btn--on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.follow-btn--on[aria-pressed='true'] {
+  color: var(--on-accent);
+}
+
+/* where the follower is */
+.music-page__svg g.is-heard {
+  color: var(--link);
+}
+.music-page__svg g.is-heard.is-playing {
+  color: var(--warm);
+}
+
+.follow-chip {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+}
+.follow-chip--lines {
+  flex: none;
+}
+.viewer__chips--follow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.viewer__chips--follow .layer-chips {
+  flex: 1 1 0;
+  justify-content: flex-end;
+}
+.viewer__head .follow-chip {
+  max-width: 46%;
+}
+.follow-chip--error {
+  background: var(--card);
+  color: var(--danger);
+  border: 1px solid var(--line);
+}
+.follow-chip__main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+.follow-chip__x {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.8;
+}
+.follow-chip__dot {
+  --lv: 0;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--on-accent);
+  box-shadow: 0 0 0 calc(var(--lv) * 5px) var(--on-accent-soft);
+  transition: box-shadow 0.08s;
+}
+.follow-chip__dot--midi {
+  box-shadow: none;
+}
+
+/* the A–B stretch on the score */
+.loop-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+.loop-layer__band {
+  fill: color-mix(in srgb, var(--link) 9%, transparent);
+  stroke: color-mix(in srgb, var(--link) 35%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+.loop-layer__label {
+  fill: var(--link);
+  font-family: var(--font-garamond);
+  font-weight: 600;
+  font-size: 22px;
+}
+
+/* 練習模式 */
+.practice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.practice > * {
+  flex-shrink: 0;
+}
+.practice--panel {
+  flex: none;
+  gap: 14px;
+}
+.practice h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
+}
+.practice__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.practice-chip {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.practice-chip--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.practice-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background: currentColor;
+}
+.practice__hint,
+.practice__error {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--sub);
+}
+.practice__error {
+  color: var(--danger);
+}
+.practice-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.practice--panel .practice-card {
+  padding: 12px 12px;
+  border-radius: 16px;
+}
+.practice-card--plain {
+  gap: 6px;
+}
+.practice-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.practice-card__head .link-btn {
+  font-size: 13px;
+  padding: 4px 0;
+}
+.practice-card__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink);
+}
+.practice-card__foot svg {
+  color: var(--link);
+  flex: none;
+}
+.practice .hint {
+  margin: 0;
+}
+.practice .hint a {
+  color: var(--link);
+  margin-left: 4px;
+}
+.heat-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 5px;
+}
+.practice--panel .heat-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.heat-cell {
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  padding: 0;
+  font-size: 10.5px;
+  font-family: var(--font-garamond);
+  background: var(--heat0);
+  color: var(--heat-ink0);
+}
+.heat-cell--1 {
+  background: var(--heat1);
+  color: var(--heat-ink1);
+}
+.heat-cell--2 {
+  background: var(--heat2);
+  color: var(--heat-ink2);
+}
+.heat-cell--3 {
+  background: var(--heat3);
+  color: var(--heat-ink3);
+}
+.heat-cell--4 {
+  background: var(--heat4);
+  color: var(--heat-ink4);
+}
+.heat-cell--in {
+  box-shadow: inset 0 0 0 2px var(--link);
+  font-weight: 700;
+}
+.heat-cell--pick {
+  box-shadow: inset 0 0 0 2px var(--warm);
+  font-weight: 700;
+}
+.heat-legend {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sub);
+}
+.heat-legend > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.heat-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+  border-radius: 3px;
+}
+.practice-tempo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.practice-tempo__pct {
+  font-size: 34px;
+  line-height: 1;
+  min-width: 70px;
+  text-align: center;
+}
+.practice-tempo .sub {
+  font-size: 13px;
+}
+.practice-steps {
+  display: flex;
+  gap: 4px;
+}
+.practice-steps span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.practice-steps span.is-on {
+  background: var(--link);
+}
+.practice-spots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.practice-spots h2 {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+  letter-spacing: 0.04em;
+}
+.practice-spot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+.practice-spot__n {
+  font-size: 12px;
+  color: var(--warm);
+  white-space: nowrap;
+}
+.practice__actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 10px;
+  padding: 10px 0 4px;
+  background: var(--bg);
+}
+.practice--panel .practice__actions {
+  background: var(--card);
+  flex-direction: column;
+  /* Cover the panel's bottom padding too, so cards do not show below the buttons. */
+  bottom: calc(-18px - var(--safe-bottom));
+  padding-bottom: calc(18px + var(--safe-bottom));
+  margin-bottom: calc(-18px - var(--safe-bottom));
+}
+.practice--panel .practice__go {
+  flex: none;
+}
+.side-panel > .seg button {
+  padding-left: 2px;
+  padding-right: 2px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.practice__go {
+  flex: 1;
+}
+.practice-empty h3 {
+  margin: 8px 0 6px;
+  font-size: 17px;
+}
+.practice-empty p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--sub);
+}
+.seg--small button svg {
+  margin-right: 4px;
+  vertical-align: -5px;
+}
+
+/* 日記: what a sitting practised */
+.day__songs a.day__song {
+  flex-direction: column;
+  gap: 1px;
+}
+.day__song-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.day__practice {
+  font-size: 12px;
+  color: var(--sub);
+}
+.settings-row .value {
+  white-space: nowrap;
+}
+.settings-row .value--clip {
+  min-width: 0;
+  max-width: 45%;
+}
+.settings-row--slider input[type='range'] {
+  width: 38%;
+  max-width: 180px;
+  flex-shrink: 0;
+  accent-color: var(--link);
+}
+.settings-row:disabled {
+  opacity: 1;
+}
+.settings-row:disabled .value {
+  opacity: 0.7;
+}
+.switch input:disabled + span {
+  opacity: 0.45;
 }

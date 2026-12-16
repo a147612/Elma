@@ -208,3 +208,26 @@ export const IconCoda = (p: P) => (
     <path d="M12 2.5v19M3.5 12h17" />
   </svg>
 );
+/** 跟彈: listening to the piano. */
+export const IconMic = (p: P) => (
+  <svg {...base(p, 1.6)}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+  </svg>
+);
+/** 練習: going round a stretch again. */
+export const IconLoop = (p: P) => (
+  <svg {...base(p, 1.6)}>
+    <path d="M17 4l3 3-3 3" />
+    <path d="M20 7H8a4 4 0 0 0-4 4v1M7 20l-3-3 3-3" />
+    <path d="M4 17h12a4 4 0 0 0 4-4v-1" />
+  </svg>
+);
+/** A MIDI piano (keys). */
+export const IconKeys = (p: P) => (
+  <svg {...base(p, 1.5)}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M8 5v14M12 5v14M16 5v14" />
+    <path d="M6.5 5v7h3V5M14.5 5v7h3V5" fill="currentColor" />
+  </svg>
+);

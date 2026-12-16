@@ -41,6 +41,8 @@ export type Engraving = {
   pageOfMeasure: (id: string) => Promise<number>;
   facts: Facts | null;
   schedule: Schedule | null;
+  /** Both hands, whatever playback plays: what score following listens for. */
+  fullSchedule: Schedule | null;
   /** Changes whenever pages must be redrawn. */
   layoutKey: string;
 };
@@ -91,13 +93,14 @@ function measureIdsIn(svg: string): string[] {
 }
 
 export function useEngraving(p: EngraveParams): Engraving {
-  const [state, setState] = useState<{ status: Engraving['status']; error: string | null; pages: number; layoutKey: string; facts: Facts | null; schedule: Schedule | null }>({
+  const [state, setState] = useState<{ status: Engraving['status']; error: string | null; pages: number; layoutKey: string; facts: Facts | null; schedule: Schedule | null; fullSchedule: Schedule | null }>({
     status: 'idle',
     error: null,
     pages: 0,
     layoutKey: '',
     facts: null,
     schedule: null,
+    fullSchedule: null,
   });
   const [svgs, setSvgs] = useState<Map<number, { key: string; svg: string }>>(new Map());
   const gen = useRef(0);
@@ -150,8 +153,18 @@ export function useEngraving(p: EngraveParams): Engraving {
         });
         const t = timingRef.current!;
         const schedule = buildSchedule(t.timing, t.facts, p.hands);
+        const fullSchedule = p.hands === 'both' ? schedule : buildSchedule(t.timing, t.facts, 'both');
         player.setSchedule(p.scoreId, schedule);
-        setState({ status: 'ready', error: null, pages, layoutKey, facts: t.facts, schedule });
+        setState((s) => ({
+          status: 'ready',
+          error: null,
+          pages,
+          layoutKey,
+          facts: t.facts,
+          schedule,
+          // Same music laid out again: keep the same object so following carries on undisturbed.
+          fullSchedule: s.fullSchedule && s.facts === t.facts ? s.fullSchedule : fullSchedule,
+        }));
       } catch (e) {
         if (stale()) return;
         loadedDocKey.current = '';
@@ -211,6 +224,7 @@ export function useEngraving(p: EngraveParams): Engraving {
     pageOfMeasure,
     facts: state.facts,
     schedule: state.schedule,
+    fullSchedule: state.fullSchedule,
     layoutKey: state.layoutKey,
   };
 }

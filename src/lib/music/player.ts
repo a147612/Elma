@@ -1,4 +1,7 @@
 import { useSyncExternalStore } from 'react';
+import { playbackSession } from '../audioSession';
+import { allNotesOff, midiAccess, midiOutput } from '../follow/midi';
+import { getSettings } from '../settings';
 import { Piano, type Voice } from './piano';
 import { measureAt, type Schedule } from './schedule';
 
@@ -42,20 +45,59 @@ let endAt = Infinity;
 let wakeLock: { release(): Promise<void> } | null = null;
 let onEnd: (() => void) | null = null;
 
+// 設定 ›「用電鋼琴發聲」: notes go to the MIDI piano instead of the samples.
+// Note-offs are kept here and sent shortly before they are due, so a pause
+// or a re-struck key never leaves a stale note-off queued in the browser.
+type MidiOut = NonNullable<ReturnType<typeof midiOutput>>;
+let out: MidiOut | null = null;
+let offs: { pitch: number; at: number }[] = [];
+
+function midiOut(): MidiOut | null {
+  return getSettings().midiOut ? midiOutput() : null;
+}
+
+/** performance.now() ms for an AudioContext time. */
+function perfAt(c: AudioContext, t: number): number {
+  return performance.now() + (t - c.currentTime) * 1000;
+}
+
+function sendOffs(until: number) {
+  if (!out) return;
+  const due = offs.filter((o) => o.at <= until);
+  if (!due.length) return;
+  offs = offs.filter((o) => o.at > until);
+  try {
+    for (const o of due) out.send([0x80, o.pitch, 0], o.at);
+  } catch {
+    out = null; // unplugged
+  }
+}
+
+function midiNote(c: AudioContext, pitch: number, at: number, vel: number, off: number) {
+  if (!out) return;
+  const on = perfAt(c, at);
+  // The same key again: lift it just before, and forget the older lift.
+  if (offs.some((o) => o.pitch === pitch && o.at >= on - 1)) {
+    offs = offs.filter((o) => !(o.pitch === pitch && o.at >= on - 1));
+    offs.push({ pitch, at: on - 1 });
+    sendOffs(on - 1);
+  }
+  try {
+    out.send([0x90, pitch, Math.max(1, Math.min(127, Math.round(vel * 127)))], on);
+  } catch {
+    out = null;
+    return;
+  }
+  offs.push({ pitch, at: perfAt(c, off) });
+}
+
 function audio(): AudioContext {
   if (!ctx) {
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     ctx = new AC({ latencyHint: 'interactive' });
     piano = new Piano(ctx);
     // iOS: play even with the ring / silent switch on silent.
-    const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-    if (s) {
-      try {
-        s.type = 'playback';
-      } catch {
-        /* older iOS */
-      }
-    }
+    playbackSession();
   }
   return ctx;
 }
@@ -82,9 +124,13 @@ function tick() {
     if (n.on < t0 - 1e-4 || n.on >= endAt) continue;
     const at = ctx0 + (n.on - t0) / state.pct;
     const off = ctx0 + (Math.min(n.off, endAt) - t0) / state.pct;
-    const v = piano.play(n.pitch, Math.max(at, now), n.vel, Math.max(off, at + 0.05));
-    if (v) voices.push(v);
+    if (out) midiNote(ctx, n.pitch, Math.max(at, now), n.vel, Math.max(off, at + 0.05));
+    else {
+      const v = piano.play(n.pitch, Math.max(at, now), n.vel, Math.max(off, at + 0.05));
+      if (v) voices.push(v);
+    }
   }
+  sendOffs(perfAt(ctx, now + LOOKAHEAD));
   // Forget voices that have finished.
   if (voices.length > 64) voices = voices.filter((v) => v.end > now - 1);
   if (position() >= Math.min(endAt, schedule.length + 0.3)) {
@@ -100,6 +146,23 @@ function stopVoices(release = 0.05) {
   const t = ctx?.currentTime ?? 0;
   for (const v of voices) v.stop(t, release);
   voices = [];
+  if (out) {
+    const o = out as MidiOut & { clear?: () => void };
+    try {
+      o.clear?.(); // drop notes already queued (where the browser can)
+    } catch {
+      /* not supported */
+    }
+    for (const x of offs) {
+      try {
+        out.send([0x80, x.pitch, 0]);
+      } catch {
+        break;
+      }
+    }
+    allNotesOff(out);
+  }
+  offs = [];
 }
 
 function halt() {
@@ -148,7 +211,9 @@ export const player = {
     onEnd = opts.onEnd ?? null;
     endAt = opts.until ?? Infinity;
     const at = from ?? (state.status === 'paused' || state.status === 'idle' ? state.at : position());
-    if (!piano!.ready) {
+    if (getSettings().midiOut) await midiAccess();
+    out = midiOut();
+    if (!out && !piano!.ready) {
       set({ status: 'loading', loading: 0, error: null });
       try {
         await piano!.load((d, t) => set({ loading: d / t }));
