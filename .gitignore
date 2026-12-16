@@ -9,4 +9,5 @@ __pycache__/
 
 # Built by npm run mcp:build
 supabase/functions/elma-mcp/bundle.js
+supabase/functions/elma-backup/bundle.js
 supabase/.temp

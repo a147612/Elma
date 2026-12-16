@@ -90,6 +90,33 @@
 
 之後的階段：跟彈翻頁、練習模式、MIDI（第四階段）。
 
+## Google 雲端硬碟備份
+
+雲端同步之外，另外在你自己的 Google 雲端硬碟留一份備份。連接一次之後就在雲端自動跑，手機不用開著。
+
+- **備份什麼**：原譜（PDF／圖片）、可播放樂譜、標記、分類和封面、閱讀進度、練習日記。不包含「設定」裡的權杖（例如 GitHub 權杖）。
+- **放在哪裡**：雲端硬碟的「エルマ 備份」資料夾。每次備份是一個 `エルマ 備份 2026-12-17 05.30.json`（全部資料），琴譜檔放在「琴譜檔案」子資料夾，用曲名命名（`Butter-Fly · 原譜.pdf`），每個檔案只存一次，所有備份共用。
+- **多久一次**：Supabase 每 10 分鐘檢查一次，琴譜庫有變動、而且距離上次備份超過 20 小時就備份；「立即備份」隨時可以按。第一次備份檔案多時會分幾段完成。
+- **留多久**：最近 3 天的每一份、30 天內每天一份、更早的每月一份（兩年）。沒有任何備份用到的琴譜檔會一起清掉。
+- **還原**：「設定 › 資料與備份 › Google 雲端硬碟備份」選一份 ›「找回刪掉的」（只把之後刪掉的琴譜、分類、標記找回來）或「整個回到這一天」（改過的內容換回那天的樣子，之後新增的留著）。還原前會先備份現在的狀態；還原寫進雲端，每台裝置同步一次就看到。
+- **權限與安全**：只要求 `drive.file`，エルマ只看得到自己建立的檔案。Google 給的長期權杖用 `GOOGLE_CLIENT_SECRET` 加密後存在資料表 `drive_backup`（沒有任何 App 能讀的權限，只有伺服器能讀）。隱私權政策：[`public/privacy.html`](public/privacy.html)。
+- **Supabase 不見了也能救**：新的 Supabase 專案照這份 README 設定好、用同一個 Google 用戶端重新連接，伺服器會找回原本的「エルマ 備份」資料夾和所有備份，再從那裡還原。
+
+伺服器程式在 [`src/backup/`](src/backup/)，用 `npm run mcp:build` 打包到 `supabase/functions/elma-backup/`，和 Claude 連線一起由 `deploy-mcp.yml` 部署，並建立資料表與排程（[`0003_drive_backup.sql`](supabase/migrations/0003_drive_backup.sql)，用 pg_cron + pg_net）。
+
+### 一次性設定（Google Cloud）
+
+用要放備份的那個 Google 帳號：
+
+1. [建立專案](https://console.cloud.google.com/projectcreate)（例如 `Elma`），到 [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) 按「啟用」。
+2. [Google 驗證平台](https://console.cloud.google.com/auth/overview) ›「開始使用」：應用程式名稱 `エルマ`、支援與聯絡信箱、目標對象「外部」。
+3. **品牌**：首頁 `https://a147612.github.io/Elma/`、隱私權政策 `https://a147612.github.io/Elma/privacy.html`，授權網域加 `a147612.github.io` 和 `fbevojexwmqkoxurnlpw.supabase.co`。
+4. **資料存取**：新增範圍 `https://www.googleapis.com/auth/drive.file`。
+5. **目標對象 › 發布應用程式**。按不下去的話，在「測試使用者」加自己：也能用，但 Google 會每 7 天讓連線失效，App 會提醒重新連接。
+6. **用戶端 › 建立用戶端**：「網頁應用程式」，已授權的重新導向 URI：`https://fbevojexwmqkoxurnlpw.supabase.co/functions/v1/elma-backup/oauth`。
+7. 把用戶端 ID 和密鑰存到 Supabase › **Edge Functions › Secrets**：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`（不用重新部署）。
+8. App 的「設定 › 資料與備份 › Google 雲端硬碟備份 › 連接」。
+
 ## 安裝到 iPhone／iPad
 
 1. 用 Safari 打開網址。
@@ -130,6 +157,7 @@ src/
   lib/metronome/節拍器：拍號、音色合成、排程引擎
   lib/sync/     Supabase 同步
   mcp/          エルマ MCP 伺服器（Claude 連線；打包成 Supabase Edge Function）
+  backup/       Google 雲端硬碟備份伺服器（打包成 Supabase Edge Function）
   components/   共用元件、匯入、分類、看譜的頁面元件、標註、節拍器
   pages/        首頁、譜庫、搜尋、琴譜、日記、節拍器、設定
 supabase/       資料庫 SQL
