@@ -4320,3 +4320,115 @@ button.beat-dot::after {
   background: var(--tone);
   z-index: 1;
 }
+
+/* ---- 從這裡播: hold a measure for a bubble; a flag shows where ▶ starts ------------------- */
+.music-stage {
+  -webkit-touch-callout: none;
+}
+.cue-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+.cue-layer__mark {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: cue-in 0.22s ease-out;
+}
+.cue-layer__pole {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.cue-layer__flag {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+@keyframes cue-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cue-layer__mark {
+    animation: none;
+  }
+}
+
+.measure-menu {
+  position: fixed;
+  z-index: 40;
+  transform: translateY(-100%);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow);
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: pop-in 0.16s ease-out;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.measure-menu--below {
+  transform: none;
+}
+/* A small tail pointing at the measure under the finger. */
+.measure-menu::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--tail) - 7px);
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  transform: rotate(45deg);
+}
+.measure-menu--below::after {
+  bottom: auto;
+  top: -7px;
+  transform: rotate(225deg);
+}
+.measure-menu__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.measure-menu__head strong {
+  font-family: var(--font-serif);
+  font-size: var(--fs-base);
+  white-space: nowrap;
+}
+.measure-menu__head .garamond {
+  font-size: var(--fs-h3);
+}
+.measure-menu__head .seg {
+  flex: none;
+}
+.measure-menu__actions {
+  display: flex;
+  gap: 8px;
+}
+.measure-menu__actions .btn {
+  flex: 1;
+  padding: 0 10px;
+  height: 40px;
+  gap: 5px;
+}
+.page-jump__hint {
+  margin: 8px 2px 0;
+}

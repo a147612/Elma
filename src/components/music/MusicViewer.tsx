@@ -33,6 +33,7 @@ import type { EditResult } from '../../lib/music/edit';
 import { idOf, MeiDoc, restore } from '../../lib/music/mei';
 import { player, position, usePlayer } from '../../lib/music/player';
 import { measureAt } from '../../lib/music/schedule';
+import { measureOfTime, nearestPass, passTimes, startTime, timeNear } from '../../lib/music/cue';
 import { readMei, resetMusic, saveMei } from '../../lib/music/store';
 import { warmUp } from '../../lib/music/verovio';
 import { keyLabel } from '../../lib/music';
@@ -45,6 +46,8 @@ import { metronome } from '../../lib/metronome/engine';
 import { clampBpm } from '../../lib/metronome/meter';
 import { useMetro } from '../metronome/useMetro';
 import { LoopLayer } from './LoopLayer';
+import { CueLayer } from './CueLayer';
+import { MeasureMenu } from './MeasureMenu';
 import { PracticePanel, SLOW_START } from './PracticePanel';
 import { useFollow } from './useFollow';
 import { EditPanel, type Apply } from './EditPanel';
@@ -84,6 +87,20 @@ function markMeasure(id: string | null) {
   r.setAttribute('height', String(box.height + pad * 2));
   r.setAttribute('rx', '90');
   g.insertBefore(r, g.firstChild);
+}
+
+const HINT_KEY = 'elma.hint.cue';
+/** Once: tell how to start somewhere else than the top of the page. */
+function cueHint(seen = false) {
+  try {
+    if (localStorage.getItem(HINT_KEY)) return;
+    localStorage.setItem(HINT_KEY, '1');
+  } catch {
+    return;
+  }
+  if (seen) return;
+  const mouse = window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+  toast(mouse ? '小提示：在小節上按右鍵，可以從那一小節開始播。' : '小提示：長按任一小節，可以從那一小節開始播。');
 }
 
 /** The first measure drawn on an engraved page. */
@@ -164,6 +181,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [practiceOpen, setPracticeOpen] = useState(false);
+  const [cueMenu, setCueMenu] = useState<{ id: string; num: number; x: number; y: number; pass: number } | null>(null);
   const prefs = progress?.practice ?? NO_PREFS;
 
   useEffect(() => {
@@ -680,12 +698,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     toast('已寫進日記');
   };
 
-  /** Start time of a measure (first time it is played). */
-  const timeOfMeasure = (base: string): number | null => {
-    const s = eng.schedule;
-    const m = s?.measures.find((x) => x.base === base);
-    return m ? m.t : null;
-  };
+  /** Start time of a measure: the time through it nearest to where playback is (the first, before anything played). */
+  const timeOfMeasure = (base: string): number | null => timeNear(eng.schedule, base, player.state.scoreId === score.id ? position() : null);
 
   const firstMeasureShown = (): string | null => {
     if (mode === 'lines' || mode === 'scroll') {
@@ -703,29 +717,101 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     return (svg && /<g\s+id="([^"]+)"\s+class="measure\b/.exec(svg)?.[1]) || null;
   };
 
+  /** Is this measure on screen now (on a page shown, or scrolled into view)? */
+  const onScreen = (base: string): boolean => {
+    const stage = stageRef.current;
+    const el = stage?.querySelector(`[id="${CSS.escape(base)}"]`);
+    if (!stage || !el) return false;
+    const r = el.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    return r.bottom > s.top + 8 && r.top < s.bottom - 8 && r.right > s.left && r.left < s.right;
+  };
+
+  const loopNow = () => (loop && eng.schedule ? loopTimes(eng.schedule, numberOf, loop.from, loop.to) : null);
+
+  /** Play from `t`; inside the A–B stretch it goes on round and round. */
+  const playFrom = (t: number) => {
+    const lt = loopNow();
+    if (lt && t >= lt.from - 1e-3 && t < lt.until) {
+      const again = () => void player.play(score.id, lt.from, { until: lt.until, onEnd: again }).catch(() => {});
+      player.play(score.id, t, { until: lt.until, onEnd: again }).catch((e: Error) => toast(e.message));
+    } else player.play(score.id, t).catch((e: Error) => toast(e.message));
+  };
+
   const togglePlay = () => {
     if (pl.status === 'loading') return player.pause();
     if (playing) return player.pause();
-    let from: number | undefined;
-    if (pl.scoreId !== score.id || pl.status === 'idle') {
-      const first = firstMeasureShown();
-      const t = first ? timeOfMeasure(first) : null;
-      from = t !== null && (left > 1 || mode === 'lines' || mode === 'scroll') ? t : 0;
-    }
-    if (selected && doc?.el(selected)) {
+    const paused = pl.scoreId === score.id && pl.status === 'paused' ? pl.at : null;
+    // Where it was paused (or the measure picked by holding it) if still on screen; else the
+    // start of the A–B stretch; else what is on screen.
+    let from = startTime(eng.schedule, {
+      paused,
+      onScreen,
+      firstShown: firstMeasureShown(),
+      atTop: (mode === 'single' || mode === 'spread') && left <= 1,
+      loop: loopNow(),
+    });
+    if (selected && doc?.el(selected) && paused === null) {
       const m = doc.measureOf(doc.el(selected)!);
       const t = m ? timeOfMeasure(idOf(m)) : null;
-      if (t !== null && pl.status !== 'paused') from = t;
+      if (t !== null) from = t;
     }
-    // A–B: play the stretch over and over.
-    const lt = loop && eng.schedule ? loopTimes(eng.schedule, numberOf, loop.from, loop.to) : null;
-    if (lt) {
-      const again = () => void player.play(score.id, lt.from, { until: lt.until, onEnd: again }).catch(() => {});
-      const resume = pl.scoreId === score.id && pl.status === 'paused' && pl.at >= lt.from && pl.at < lt.until;
-      player.play(score.id, resume ? undefined : lt.from, { until: lt.until, onEnd: again }).catch((e: Error) => toast(e.message));
+    playFrom(from);
+    cueHint();
+  };
+
+  // ---- hold a measure: play or follow from there ----
+  /** The finger that opened the measure bubble is still down, or only just lifted. */
+  const holdLift = useRef({ down: false, at: 0 });
+  const justOpened = () => holdLift.current.down || performance.now() - holdLift.current.at < 400;
+  const openCueMenu = (id: string, x: number, y: number) => {
+    const num = numberOf(id);
+    if (!num) return;
+    const mine = player.state.scoreId === score.id;
+    const passes = passTimes(eng.schedule, id);
+    const pass = Math.max(0, nearestPass(passes, mine ? position() : null));
+    setCueMenu({ id, num, x, y, pass });
+    // ▶ starts here from now on (the flag moves), even if the bubble is just closed.
+    if (!playing && !following && passes.length) player.seek(passes[pass]);
+    cueHint(true);
+  };
+  const cuePasses = cueMenu ? passTimes(eng.schedule, cueMenu.id) : [];
+  const pickPass = (i: number) => {
+    if (!cueMenu) return;
+    setCueMenu({ ...cueMenu, pass: i });
+    if (!playing && !following && cuePasses[i] !== undefined) player.seek(cuePasses[i]);
+  };
+  const cuePlay = () => {
+    if (!cueMenu) return;
+    const t = cuePasses[cueMenu.pass];
+    setCueMenu(null);
+    if (t === undefined) return;
+    if (following) follow.stop();
+    if (playing) player.seek(t);
+    else playFrom(t);
+  };
+  const cueFollow = () => {
+    if (!cueMenu) return;
+    const num = cueMenu.num;
+    setCueMenu(null);
+    if (player.state.status === 'playing') player.pause();
+    if (editing) stopEditing();
+    if (following) {
+      follow.moveToMeasure(num);
       return;
     }
-    player.play(score.id, from).catch((e: Error) => toast(e.message));
+    void follow.start(num).then(() => {
+      if (loop) follow.moveToMeasure(num); // with A–B the follower starts at A
+    });
+  };
+  /** 跳到第 N 小節 (from the page sheet): show it, and start there. */
+  const jumpAndCue = (k: number) => {
+    jumpToMeasure(k);
+    const m = doc?.measures()[k - 1];
+    if (!m) return;
+    const t = timeOfMeasure(idOf(m));
+    if (following) follow.moveToMeasure(k);
+    else if (t !== null) player.seek(t);
   };
 
   // ---- annotations, anchored to measures ----
@@ -739,6 +825,14 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     boxes.current.set(n, b);
     setBoxRev((r) => r + 1);
   }, []);
+
+  // Paused (or a measure picked): a flag where ▶ starts, and the same wash as while playing.
+  const cueBase = !playing && !following && !editing && !annotating && pl.scoreId === score.id && pl.status === 'paused' ? measureOfTime(eng.schedule, pl.at) : null;
+  useEffect(() => {
+    if (!cueBase) return;
+    markMeasure(cueBase);
+    return () => markMeasure(null);
+  }, [cueBase, page, eng.layoutKey, boxRev]);
   const annUndo = useRef<{ before: AnnotItem[]; after: AnnotItem[] }[]>([]);
   const annRedo = useRef<{ before: AnnotItem[]; after: AnnotItem[] }[]>([]);
   const [, bump] = useState(0);
@@ -784,6 +878,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
     <>
       {loop && !editing && <LoopLayer boxes={boxes.current.get(n)} from={loop.from} to={loop.to} numberOf={numberOf} w={sz.w} h={sz.h} aspect={sz.aspect} />}
+      {cueBase && <CueLayer boxes={boxes.current.get(n)} id={cueBase} w={sz.w} h={sz.h} aspect={sz.aspect} />}
       {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
       {annotOverlay(n, sz)}
     </>
@@ -807,24 +902,59 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     ) : null;
 
   // ---- taps ----
+  /** The measure under a finger. The blank paper between the lines is not part of any SVG shape,
+   * so go by each measure's box rather than by what was hit. */
+  const measureAtPoint = (x: number, y: number, target: Element | null): string | null => {
+    const hit = target?.closest?.('g.measure');
+    if (hit?.id) return hit.id;
+    let best: string | null = null;
+    let bestD = Infinity;
+    stageRef.current?.querySelectorAll<SVGGElement>('g.measure').forEach((g) => {
+      const r = g.getBoundingClientRect();
+      if (!r.width) return;
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      // Inside: prefer the measure whose middle is nearest (boxes overlap a little at the barlines).
+      const d = dx || dy ? 1000 + Math.hypot(dx, dy) : Math.abs(x - (r.left + r.right) / 2) / r.width;
+      if (d < bestD) {
+        bestD = d;
+        best = g.id;
+      }
+    });
+    return bestD < 1000 + 14 ? best : null;
+  };
   const press = useRef<{ x: number; y: number; t: number; target: Element | null } | null>(null);
   const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     press.current = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target as Element };
     if (!editing && !annotating) {
-      // Long press on a measure: play from there.
-      const g = (e.target as Element).closest?.('g.measure');
+      // Hold a measure: a bubble to play or follow from there (the flag moves there too).
+      const { clientX: x, clientY: y } = e;
+      const id = measureAtPoint(x, y, e.target as Element);
       if (longTimer.current) clearTimeout(longTimer.current);
-      if (g)
+      if (id)
         longTimer.current = setTimeout(() => {
-          const t = timeOfMeasure(g.id);
-          if (t === null) return;
+          longTimer.current = null;
           press.current = null;
+          holdLift.current = { down: true, at: 0 };
           if (navigator.vibrate) navigator.vibrate(10);
-          player.play(score.id, t).catch((err: Error) => toast(err.message));
-        }, 550);
+          openCueMenu(id, x, y);
+        }, 500);
     }
+  };
+  const liftHold = () => {
+    if (holdLift.current.down) holdLift.current = { down: false, at: performance.now() };
+  };
+  const onContextMenu = (e: React.MouseEvent) => {
+    if (editing || annotating) return;
+    const id = measureAtPoint(e.clientX, e.clientY, e.target as Element);
+    if (!id) return;
+    e.preventDefault();
+    cancelLong();
+    // A finger held on Android also sends this: the bubble is already open.
+    if (cueMenu?.id === id) return;
+    openCueMenu(id, e.clientX, e.clientY);
   };
   const cancelLong = () => {
     if (longTimer.current) clearTimeout(longTimer.current);
@@ -850,6 +980,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   };
   const onPointerUp = (e: React.PointerEvent) => {
     cancelLong();
+    liftHold();
     const s = press.current;
     press.current = null;
     if (!s) return;
@@ -887,6 +1018,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       }
     }
     if (playing) {
+      // Tap a note or a line while playing: go there (the time through it nearest to now).
       const g = s.target?.closest?.('g.measure');
       const t = g ? timeOfMeasure(g.id) : null;
       if (t !== null) {
@@ -910,6 +1042,10 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     const onKey = (e: KeyboardEvent) => {
       // A sheet (資訊, page jump, 辨識…) handles its own keys; Escape closes it, not the score.
       if (infoOpen || document.querySelector('.sheet-scrim') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (cueMenu && e.key === 'Escape') {
+        setCueMenu(null);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (editing) (e.shiftKey ? redoEdit : undoEdit)();
@@ -1233,7 +1369,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           className={`viewer__stage music-stage music-stage--${mode}${annotating ? ' viewer__stage--annotating' : ''}${editing ? ' music-stage--editing' : ''}${bigLine ? ' music-stage--big' : ''}${playing ? ' music-stage--playing' : ''}`}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
-          onPointerCancel={cancelLong}
+          onPointerCancel={() => {
+            cancelLong();
+            liftHold();
+          }}
+          onContextMenu={onContextMenu}
           onPointerMove={(e) => {
             const s = press.current;
             if (s && (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10)) cancelLong();
@@ -1316,6 +1456,21 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         </div>
       )}
 
+      {cueMenu && (
+        <MeasureMenu
+          num={cueMenu.num}
+          x={cueMenu.x}
+          y={cueMenu.y}
+          passes={cuePasses}
+          pass={cueMenu.pass}
+          onPass={pickPass}
+          onPlay={cuePlay}
+          onFollow={cueFollow}
+          onClose={() => setCueMenu(null)}
+          justOpened={justOpened}
+        />
+      )}
+
       {sugg && suggItem && (
         <SuggestPop
           item={suggItem}
@@ -1361,7 +1516,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           current={page}
           onPick={(n) => reveal(n)}
           onClose={() => setJumpOpen(false)}
-          measures={{ count: doc?.measures().length ?? 0, onPick: jumpToMeasure }}
+          measures={{ count: doc?.measures().length ?? 0, onPick: jumpAndCue, cue: true }}
         />
       )}
       {infoSheet && (
