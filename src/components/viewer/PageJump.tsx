@@ -7,7 +7,7 @@ type Props = {
   onPick: (page: number) => void;
   onClose: () => void;
   /** Playable scores: jump to a measure as well. */
-  measures?: { count: number; onPick: (measure: number) => void };
+  measures?: { count: number; onPick: (measure: number) => void; /** ▶ then starts at that measure. */ cue?: boolean };
 };
 
 /** Pick a page (or a measure) to go to. Opened from the page number in the header. */
@@ -36,6 +36,7 @@ export function PageJumpSheet({ total, current, onPick, onClose, measures }: Pro
               跳過去
             </button>
           </div>
+          {measures.cue && <p className="hint page-jump__hint">跳過去之後按 ▶，就從這一小節開始播。也可以直接長按譜上的小節。</p>}
         </form>
       )}
       {total > 0 && <div className="page-jump__label">頁</div>}
