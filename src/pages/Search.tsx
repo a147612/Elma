@@ -78,7 +78,7 @@ export function Search() {
       )}
 
       <div className="section-head">
-        <h1 className="section-title" style={{ fontSize: 22 }}>
+        <h1 className="section-title" style={{ fontSize: 20 }}>
           篩選條件
         </h1>
         <span className="sub" style={{ fontSize: 13 }}>

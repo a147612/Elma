@@ -69,6 +69,9 @@ export function CategorySheet({ category, onClose }: { category?: Category; onCl
             </button>
           )}
           <span style={{ flex: 1 }} />
+          <button className="btn" onClick={() => onClose()}>
+            取消
+          </button>
           <button className="btn btn--primary" onClick={save} disabled={!name.trim() || busy}>
             {category ? '儲存' : '建立'}
           </button>

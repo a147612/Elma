@@ -19,6 +19,11 @@ function hash(s: string) {
   return Math.abs(h);
 }
 
+/** The cover's main colour, to mark a category's songs where the cover itself is not shown. */
+export function coverTone(category: Category): string {
+  return PALETTES[Math.abs(category.sortOrder - 1) % PALETTES.length].bg;
+}
+
 /** `index` (the category's position) keeps neighbouring categories in different colors. */
 export function DrawnCover({ seed, index }: { seed: string; index?: number }) {
   const h = hash(seed);

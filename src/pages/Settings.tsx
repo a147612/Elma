@@ -149,7 +149,7 @@ export function Settings() {
 
       <section>
         <h2 className="form-section-label">外觀</h2>
-        <div className="card" style={{ padding: 8, borderRadius: 14 }}>
+        <div className="card" style={{ padding: 8, borderRadius: 16 }}>
           <div role="radiogroup" aria-label="外觀" style={{ display: 'flex', gap: 6 }}>
             {THEMES.map(([k, label]) => (
               <button
@@ -157,7 +157,7 @@ export function Settings() {
                 role="radio"
                 aria-checked={s.theme === k}
                 className={`chip${s.theme === k ? ' chip--on' : ''}`}
-                style={{ flex: 1, height: 40, borderRadius: 10, padding: '0 6px', fontSize: 14, background: s.theme === k ? undefined : 'transparent' }}
+                style={{ flex: 1, height: 40, borderRadius: 12, padding: '0 6px', fontSize: 14, background: s.theme === k ? undefined : 'transparent' }}
                 onClick={() => setSettings({ theme: k })}
               >
                 {label}

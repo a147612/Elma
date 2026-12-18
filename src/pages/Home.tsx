@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { ScoreThumb } from '../components/ScoreThumb';
+import { openSongMenu, useHold } from '../components/SongMenu';
 import { IconPlay, IconPlus } from '../components/Icons';
 import { useImport } from '../components/ImportSheet';
 import { useProgressMap, useScores, useSessions } from '../hooks/useLibrary';
@@ -107,11 +108,7 @@ export function Home() {
               </div>
               <div className="recents">
                 {recent.slice(0, recentCount).map(({ score, p }) => (
-                  <Link key={score.id} to={`/score/${score.id}`} className="recent">
-                    <ScoreThumb score={score} style={{ height: 100, borderRadius: 12 }} />
-                    <span className="t ellipsis">{score.title}</span>
-                    <span className="w">{relative(p.lastOpenedAt)}</span>
-                  </Link>
+                  <RecentCard key={score.id} score={score} when={relative(p.lastOpenedAt)} />
                 ))}
               </div>
             </section>
@@ -187,6 +184,17 @@ function JournalCard({ sessions, scores, since }: { sessions: Session[]; scores:
             ? `這週一共 ${minutes(weekSec)}，今天還沒打開琴譜。`
             : '打開琴譜練習，這裡就會慢慢寫滿。'}
       </p>
+    </Link>
+  );
+}
+
+function RecentCard({ score, when }: { score: Score; when: string }) {
+  const hold = useHold(() => openSongMenu(score.id));
+  return (
+    <Link to={`/score/${score.id}`} className="recent" {...hold}>
+      <ScoreThumb score={score} style={{ height: 100, borderRadius: 12 }} />
+      <span className="t ellipsis">{score.title}</span>
+      <span className="w">{when}</span>
     </Link>
   );
 }

@@ -66,6 +66,26 @@ type Mode = 'single' | 'spread' | 'lines' | 'scroll';
 type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
 
 const NO_PREFS: PracticePrefs = {};
+/** A faint wash behind the measure being played or followed, so the eye finds its place again. */
+function markMeasure(id: string | null) {
+  const old = document.querySelector('rect.measure-now');
+  const g = id ? (document.getElementById(id) as unknown as SVGGraphicsElement | null) : null;
+  if (old && old.parentNode === g) return;
+  old?.remove();
+  if (!g || typeof g.getBBox !== 'function') return;
+  const box = g.getBBox();
+  if (!box.width || !box.height) return;
+  const pad = 60; // engraving units: about half a staff space
+  const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  r.setAttribute('class', 'measure-now');
+  r.setAttribute('x', String(box.x - pad / 2));
+  r.setAttribute('y', String(box.y - pad));
+  r.setAttribute('width', String(box.width + pad));
+  r.setAttribute('height', String(box.height + pad * 2));
+  r.setAttribute('rx', '90');
+  g.insertBefore(r, g.firstChild);
+}
+
 /** The first measure drawn on an engraved page. */
 const FIRST_MEASURE = /<g\s+id="([^"]+)"\s+class="measure\b/;
 
@@ -499,6 +519,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         }
         lit = keep;
         const mi = measureAt(s, t);
+        markMeasure(mi >= 0 ? s.measures[mi].base : null); // every frame: the page may have been redrawn
         if (mi !== lastM && mi >= 0) {
           lastM = mi;
           const base = s.measures[mi].base;
@@ -526,6 +547,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     return () => {
       cancelAnimationFrame(raf);
       lit.forEach((el) => el.classList.remove('is-playing'));
+      markMeasure(null);
       stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -591,12 +613,15 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (!e) return;
     const els = e.notes.map((id) => document.getElementById(id)).filter((x): x is HTMLElement => !!x);
     els.forEach((el) => el.classList.add('is-heard'));
+    markMeasure(e.m);
     return () => els.forEach((el) => el.classList.remove('is-heard'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [following, follow.info.pos, follow.info.tick, eng.layoutKey, page]);
   useEffect(() => {
     if (following) return;
+    if (!playing) markMeasure(null);
     stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [following]);
 
   /** First measure on screen, as a measure number. */
@@ -1431,7 +1456,7 @@ function TempoPop({ bpm, speed, onSpeed, hands, onHands, onClose }: { bpm: numbe
   return (
     <div className="pop pop--bottom" role="dialog" aria-label="播放速度與聲部">
       <div className="pop__row">
-        <strong className="garamond" style={{ fontSize: 22 }}>
+        <strong className="garamond" style={{ fontSize: 20 }}>
           ♩ {Math.round((bpm * speed) / 100)}
         </strong>
         <span className="sub">原速 ♩ {bpm} 的 {speed}%</span>
