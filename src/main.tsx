@@ -32,6 +32,10 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+// iOS only applies :active styles (the pressed look of buttons) when the page
+// listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

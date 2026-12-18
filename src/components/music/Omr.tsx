@@ -28,12 +28,7 @@ export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => vo
   useEffect(() => {
     if (score.omr?.status === 'running') pollSoon();
   }, [score.omr?.status]);
-  if (score.music && score.omr?.status !== 'running')
-    return (
-      <button className="layer-chip layer-chip--play" onClick={() => void updateProgress(score.id, { view: 'music' })}>
-        <span aria-hidden="true">♪</span> 可播放的樂譜
-      </button>
-    );
+  if (score.music && score.omr?.status !== 'running') return <ViewSwitch score={score} view="original" />;
   if (score.omr?.status === 'running')
     return (
       <button className="layer-chip layer-chip--busy" onClick={onOpen}>
@@ -50,6 +45,24 @@ export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => vo
     <button className="layer-chip layer-chip--play" onClick={onOpen}>
       <span aria-hidden="true">♪</span> 轉成可播放
     </button>
+  );
+}
+
+/**
+ * 樂譜 ｜ 原譜: the two ways to look at a recognised score. It sits in the same
+ * place in both views, so switching never moves the control under the finger.
+ */
+export function ViewSwitch({ score, view }: { score: Score; view: 'music' | 'original' }) {
+  const go = (v: 'music' | 'original') => v !== view && void updateProgress(score.id, { view: v });
+  return (
+    <div className="view-switch" role="tablist" aria-label="看樂譜或原譜">
+      <button role="tab" aria-selected={view === 'music'} onClick={() => go('music')}>
+        <span aria-hidden="true">♪</span> 樂譜
+      </button>
+      <button role="tab" aria-selected={view === 'original'} onClick={() => go('original')} title="原本的 PDF／圖片">
+        原譜
+      </button>
+    </div>
   );
 }
 

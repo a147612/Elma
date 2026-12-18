@@ -8,7 +8,9 @@ import { FilterPanel } from '../components/FilterPanel';
 import { IconBack, IconEdit, IconFilter, IconHeart, IconPlus, IconSearch } from '../components/Icons';
 import { useImport } from '../components/ImportSheet';
 import { ScoreThumb } from '../components/ScoreThumb';
+import { openSongMenu, useHold } from '../components/SongMenu';
 import { useCategories, useProgressMap, useScores } from '../hooks/useLibrary';
+import { useCategoryTones } from '../hooks/useCategoryTones';
 import { useLayout } from '../hooks/useLayout';
 import { resetFilters, setFilters, setSort, useFilterState } from '../lib/filterStore';
 import { KEY_FILTERS, STATUS_LABEL } from '../lib/music';
@@ -166,10 +168,13 @@ function PlayTag({ s }: { s: Score }) {
   return null;
 }
 
-function SongRow({ s }: { s: Score }) {
+export function SongRow({ s }: { s: Score }) {
+  const hold = useHold(() => openSongMenu(s.id));
+  // At this size every first page looks alike: the category's colour on the spine tells them apart.
+  const tone = useCategoryTones().get(s.categoryIds[0] ?? '');
   return (
-    <Link to={`/score/${s.id}`} className="song-row">
-      <ScoreThumb score={s} />
+    <Link to={`/score/${s.id}`} className="song-row" {...hold}>
+      <ScoreThumb score={s} className={tone ? 'thumb--tone' : ''} style={tone ? ({ '--tone': tone } as React.CSSProperties) : undefined} />
       <span className="song-row__main">
         <span className="song-row__title ellipsis">
           {s.title}
@@ -190,8 +195,9 @@ function SongRow({ s }: { s: Score }) {
 }
 
 function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
+  const hold = useHold(() => openSongMenu(s.id));
   return (
-    <Link to={`/score/${s.id}`} className="song-card">
+    <Link to={`/score/${s.id}`} className="song-card" {...hold}>
       <ScoreThumb score={s} />
       <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
         <span className="song-card__title ellipsis">{s.title}</span>
@@ -273,9 +279,6 @@ function PhoneLibrary(p: ViewProps) {
         {p.category && (
           <div className="banner">
             <CategoryCover category={p.category} />
-            <div className="banner__text">
-              <span style={{ fontSize: 13, opacity: 0.9 }}>{counts.get(p.category.id) ?? 0} 首</span>
-            </div>
             <div className="banner__actions">
               <button className="banner__btn" onClick={() => setEditing(p.category)}>
                 編輯分類
@@ -386,7 +389,7 @@ function TabletLibrary(p: ViewProps) {
   return (
     <div className="page">
       <div className="page-head" style={{ position: 'relative' }}>
-        <h1 className="page-title" style={{ fontSize: 34 }}>
+        <h1 className="page-title" style={{ fontSize: 32 }}>
           譜庫
         </h1>
         <div style={{ display: 'flex', gap: 10 }}>

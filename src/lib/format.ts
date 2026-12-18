@@ -1,4 +1,3 @@
-const JA_WEEKDAY = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
 const ZH_WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 
 function sameDay(a: Date, b: Date) {
@@ -13,9 +12,9 @@ export function monthDay(d: Date) {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-/** 12月14日 · 月曜日 */
+/** 12月14日 星期一 — the same wording as the 日記. */
 export function homeDate(d = new Date()) {
-  return `${monthDay(d)} · ${JA_WEEKDAY[d.getDay()]}`;
+  return `${monthDay(d)} 星期${ZH_WEEKDAY[d.getDay()]}`;
 }
 
 export function zhWeekday(d: Date) {

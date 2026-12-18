@@ -116,9 +116,40 @@ export function Settings() {
         <h1 className="page-title">設定</h1>
       </div>
 
+      {cloudConfigured && (
+        <section>
+          <h2 className="form-section-label">帳號與備份</h2>
+          <div className="form-group">
+            <button className="settings-row" onClick={() => setAccount(true)}>
+              <span>
+                雲端同步
+                <span className="hint">{sync.email ?? '登入後，手機、平板、電腦都是同一份譜庫；樂譜辨識、備份、Claude 連線也要先登入'}</span>
+              </span>
+              <SyncValue sync={sync} />
+            </button>
+            <button className="settings-row" onClick={() => (sync.email ? setDriveOpen(true) : setAccount(true))}>
+              <span>
+                Google 雲端硬碟備份
+                <span className="hint">每天自動在你自己的雲端硬碟留一份，可以挑一天還原</span>
+              </span>
+              <DriveValue signedIn={!!sync.email} drive={drive} />
+            </button>
+            {sync.email && missing !== null && missing > 0 && (
+              <button className="settings-row" onClick={fetchAll} disabled={!!dl}>
+                <span>
+                  下載全部琴譜到這台裝置
+                  <span className="hint">離線時也能打開每一份</span>
+                </span>
+                <span className="value">{dl ? `${dl.done} / ${dl.total}` : `${missing} 個檔案 ›`}</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       <section>
         <h2 className="form-section-label">外觀</h2>
-        <div className="card" style={{ padding: 8, borderRadius: 14 }}>
+        <div className="card" style={{ padding: 8, borderRadius: 16 }}>
           <div role="radiogroup" aria-label="外觀" style={{ display: 'flex', gap: 6 }}>
             {THEMES.map(([k, label]) => (
               <button
@@ -126,7 +157,7 @@ export function Settings() {
                 role="radio"
                 aria-checked={s.theme === k}
                 className={`chip${s.theme === k ? ' chip--on' : ''}`}
-                style={{ flex: 1, height: 40, borderRadius: 10, padding: '0 6px', fontSize: 14, background: s.theme === k ? undefined : 'transparent' }}
+                style={{ flex: 1, height: 40, borderRadius: 12, padding: '0 6px', fontSize: 14, background: s.theme === k ? undefined : 'transparent' }}
                 onClick={() => setSettings({ theme: k })}
               >
                 {label}
@@ -169,14 +200,14 @@ export function Settings() {
       <FollowSection s={s} />
 
       <section id="omr">
-        <h2 className="form-section-label">樂譜辨識</h2>
+        <h2 className="form-section-label">樂譜辨識與 Claude</h2>
         <div className="form-group">
           <button className="settings-row" onClick={() => (omr?.cloud ? setTokenOpen(true) : setAccount(true))}>
             <span>
               GitHub 權杖
-              <span className="hint">{omr?.cloud ? '讓エルマ在雲端把 PDF／照片辨識成可播放的樂譜' : '要先登入雲端同步'}</span>
+              <span className="hint">讓エルマ在雲端把 PDF／照片辨識成可播放的樂譜</span>
             </span>
-            <span className="value">{!omr ? '—' : !omr.cloud ? '先登入 ›' : omr.token ? '已設定 ›' : '設定 ›'}</span>
+            <span className="value">{!omr ? '—' : !omr.cloud ? '需登入 ›' : omr.token ? '已設定 ›' : '設定 ›'}</span>
           </button>
           <div className="settings-row">
             <span>
@@ -186,54 +217,23 @@ export function Settings() {
             <Switch label="匯入後自動辨識" checked={s.omrAuto} onChange={(omrAuto) => setSettings({ omrAuto })} />
           </div>
         </div>
+        <div className="form-group" id="claude" style={{ marginTop: 10 }}>
+          <button className="settings-row" onClick={() => (sync.email ? setClaudeOpen(true) : setAccount(true))}>
+            <span>
+              讓 Claude 幫忙
+              <span className="hint">匯入、辨識、修正辨識錯誤，提出指法與練習重點</span>
+            </span>
+            <span className="value">{sync.email ? '連結 ›' : '需登入 ›'}</span>
+          </button>
+        </div>
         <p className="form-caption" style={{ marginTop: 8 }}>
           辨識大約 1–3 分鐘，印刷清楚的譜最準。已經有 MusicXML 檔（.musicxml、.mxl）可以直接匯入，不用辨識。
         </p>
       </section>
 
-      <section id="claude">
-        <h2 className="form-section-label">Claude 連線</h2>
-        <div className="form-group">
-          <button className="settings-row" onClick={() => (sync.email ? setClaudeOpen(true) : setAccount(true))}>
-            <span>
-              讓 Claude 幫忙
-              <span className="hint">{sync.email ? '匯入、辨識、修正辨識錯誤，提出指法與練習重點' : '要先登入雲端同步'}</span>
-            </span>
-            <span className="value">{sync.email ? '連結 ›' : '先登入 ›'}</span>
-          </button>
-        </div>
-      </section>
-
       <section>
-        <h2 className="form-section-label">資料與備份</h2>
+        <h2 className="form-section-label">這台裝置</h2>
         <div className="form-group">
-          {cloudConfigured && (
-            <button className="settings-row" onClick={() => setAccount(true)}>
-              <span>
-                雲端同步
-                {sync.email && <span className="hint">{sync.email}</span>}
-              </span>
-              <SyncValue sync={sync} />
-            </button>
-          )}
-          {cloudConfigured && (
-            <button className="settings-row" onClick={() => (sync.email ? setDriveOpen(true) : setAccount(true))}>
-              <span>
-                Google 雲端硬碟備份
-                <span className="hint">{sync.email ? '每天自動備份' : '要先登入雲端同步'}</span>
-              </span>
-              <DriveValue signedIn={!!sync.email} drive={drive} />
-            </button>
-          )}
-          {sync.email && missing !== null && missing > 0 && (
-            <button className="settings-row" onClick={fetchAll} disabled={!!dl}>
-              <span>
-                下載全部琴譜到這台裝置
-                <span className="hint">離線時也能打開每一份</span>
-              </span>
-              <span className="value">{dl ? `${dl.done} / ${dl.total}` : `${missing} 個檔案 ›`}</span>
-            </button>
-          )}
           <button className="settings-row" onClick={() => openImport()}>
             <span>匯入琴譜</span>
             <span className="value">PDF · 圖片 · MusicXML ›</span>
@@ -256,7 +256,7 @@ export function Settings() {
           )}
         </div>
         <p className="form-caption" style={{ marginTop: 8 }}>
-          雲端同步讓每台裝置都有同一份琴譜庫；Google 雲端硬碟備份另外每天在你自己的雲端硬碟留一份，可以挑一天還原。匯出 PDF／圖片在每份琴譜的「資訊」裡。
+          匯出 PDF／圖片在每份琴譜的「資訊」裡。
         </p>
       </section>
 
@@ -395,7 +395,7 @@ function pickName(ports: MidiPort[], id: string | null): string {
 }
 
 function DriveValue({ signedIn, drive }: { signedIn: boolean; drive: DriveStatus | null }) {
-  if (!signedIn) return <span className="value">先登入 ›</span>;
+  if (!signedIn) return <span className="value">需登入 ›</span>;
   const { text, tone } = driveSummary(drive);
   return (
     <span className="value">

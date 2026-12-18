@@ -129,7 +129,7 @@ function Sidebar() {
         <span className="sidebar__label">分類</span>
         {cats.map((c) => (
           <NavLink key={c.id} to={`/library?cat=${c.id}`} className="sidebar__row" aria-current={curCat === c.id ? 'true' : undefined}>
-            <CategoryCover category={c} style={{ width: 30, height: 30, borderRadius: 7, flex: 'none' }} />
+            <CategoryCover category={c} style={{ width: 30, height: 30, borderRadius: 8, flex: 'none' }} />
             <span className="ellipsis">{c.name}</span>
             <span className="count">{counts.get(c.id) ?? 0}</span>
           </NavLink>

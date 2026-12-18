@@ -52,7 +52,7 @@ import { MARKS, MusicPage, PICKABLE } from './MusicPage';
 import { useEngraving, type MusicLayout } from './useEngraving';
 import { CreateVersionSheet } from '../VersionsSection';
 import { Sheet } from '../Sheet';
-import { OmrSheet, OmrStatusChip } from './Omr';
+import { OmrSheet, OmrStatusChip, ViewSwitch } from './Omr';
 import { InfoBody, useSessionTracker } from '../../pages/ScoreView';
 import { PageButton, PageJumpSheet } from '../viewer/PageJump';
 import { musicFrom, scoreMeta } from '../../lib/scoreText';
@@ -66,6 +66,28 @@ type Mode = 'single' | 'spread' | 'lines' | 'scroll';
 type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
 
 const NO_PREFS: PracticePrefs = {};
+/** A faint wash behind the measure being played or followed, so the eye finds its place again. */
+function markMeasure(id: string | null) {
+  const old = document.querySelector('rect.measure-now');
+  const g = id ? (document.getElementById(id) as unknown as SVGGraphicsElement | null) : null;
+  if (old && old.parentNode === g) return;
+  old?.remove();
+  if (!g || typeof g.getBBox !== 'function') return;
+  const box = g.getBBox();
+  if (!box.width || !box.height) return;
+  const pad = 60; // engraving units: about half a staff space
+  const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  r.setAttribute('class', 'measure-now');
+  r.setAttribute('x', String(box.x - pad / 2));
+  r.setAttribute('y', String(box.y - pad));
+  r.setAttribute('width', String(box.width + pad));
+  r.setAttribute('height', String(box.height + pad * 2));
+  r.setAttribute('rx', '90');
+  g.insertBefore(r, g.firstChild);
+}
+
+/** The first measure drawn on an engraved page. */
+const FIRST_MEASURE = /<g\s+id="([^"]+)"\s+class="measure\b/;
 
 const MAJOR_PC = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const MINOR_PC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
@@ -254,7 +276,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     return () => ro.disconnect();
   }, [mode, showPanel]);
 
-  const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : layout === 'phone' ? 6.6 : layout === 'tablet' ? 8.4 : 9.4;
   const musicLayout: MusicLayout | null = !stage.w
     ? null
     : mode === 'lines'
@@ -264,6 +285,9 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         : mode === 'spread'
           ? { kind: 'pages', w: (stage.w - 16) / 2, h: stage.h }
           : { kind: 'pages', w: Math.min(stage.w, stage.h * 0.9), h: stage.h };
+  // The staff size follows the page width: a narrow page (a phone, or one half
+  // of a two-page spread) gets smaller notes, so a line still holds a few measures.
+  const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : musicLayout ? Math.round(Math.min(9.4, Math.max(6.4, 5.2 + musicLayout.w / 260)) * 10) / 10 : 6.6;
 
   const eng = useEngraving({
     scoreId: score.id,
@@ -322,6 +346,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (page > total && eng.status === 'ready') setPage(total);
   }, [page, total, eng.status]);
 
+  /** Where we are, as a measure, for the layout it was read in. */
+  const anchor = useRef<string | null>(null);
+  /** The layout the anchor was last shown in, and on which page (-1: reading line by line). */
+  const settled = useRef<{ key: string; mode: string; page: number; line?: number; moving?: boolean } | null>(null);
+  const relayouts = useRef(0);
   // Pages to draw.
   const [visibleLines, setVisibleLines] = useState<Set<number>>(new Set([1, 2, 3]));
   useEffect(() => {
@@ -336,11 +365,23 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (!el) return;
     const r = el.getBoundingClientRect();
     const next = new Set<number>();
+    let top: HTMLElement | null = null;
     el.querySelectorAll<HTMLElement>('[data-page]').forEach((p) => {
       const b = p.getBoundingClientRect();
+      if (!top && b.bottom > r.top + 40) top = p;
       if (b.bottom > r.top - r.height && b.top < r.bottom + r.height) next.add(Number(p.dataset.page));
     });
     setVisibleLines((v) => (next.size && [...next].some((n) => !v.has(n)) ? new Set([...v, ...next]) : v));
+    // The line being read is where to come back to when the phone is turned upright again.
+    const line = top as HTMLElement | null;
+    const at = settled.current;
+    if (!line || !at || at.page !== -1 || at.key !== eng.layoutKey || eng.status !== 'ready') return;
+    // Still on screen (the last lines cannot scroll up to the top): keep it.
+    const held = anchor.current ? el.querySelector(`[id="${anchor.current}"]`)?.closest('[data-page]')?.getBoundingClientRect() : null;
+    if (held && held.bottom > r.top + 40 && held.top < r.bottom - 40) return;
+    const first = line.querySelector('g.measure')?.id;
+    if (first) anchor.current = first;
+    else at.line = Number(line.dataset.page); // not engraved yet: read once it arrives (below)
   };
   useEffect(() => {
     if (mode === 'lines' || mode === 'scroll') onScroll();
@@ -366,6 +407,65 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       );
     } else setPage(n);
   }
+
+  // Keep the place when the pages are laid out again (rotating, opening the annotation bar,
+  // changing note names): stay on the measure, not on the page number. The anchor only moves
+  // when the reader turns the page or scrolls, so going there and back lands where it started.
+  useEffect(() => {
+    const was = settled.current;
+    if (!was || !anchor.current || eng.status !== 'ready' || was.key === eng.layoutKey) return;
+    const key = eng.layoutKey;
+    const run = ++relayouts.current;
+    const lines = mode === 'lines' || mode === 'scroll';
+    void eng.pageOfMeasure(anchor.current).then((n) => {
+      if (run !== relayouts.current) return;
+      if (n < 1) {
+        settled.current = null; // that measure is gone: start again from what is shown
+        return;
+      }
+      settled.current = { key, mode, page: lines ? -1 : mode === 'spread' ? n - ((n - 1) % 2) : n, moving: !lines };
+      if (!lines || n > 1) reveal(n);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eng.layoutKey, eng.status]);
+  useEffect(() => {
+    if (eng.status !== 'ready') return;
+    const lines = mode === 'lines' || mode === 'scroll';
+    const at = settled.current;
+    if (!at) {
+      if (lines) settled.current = { key: eng.layoutKey, mode, page: -1 };
+      else if (eng.fresh(left)) {
+        const id = FIRST_MEASURE.exec(eng.svg(left) ?? '')?.[1];
+        if (id) {
+          anchor.current = id;
+          settled.current = { key: eng.layoutKey, mode, page: left };
+        }
+      }
+      return;
+    }
+    // Being laid out again (one page ↔ two pages ↔ lines changes first): the effect above moves us.
+    if (at.key !== eng.layoutKey || at.mode !== mode) return;
+    if (at.page === -1) {
+      if (lines && at.line && eng.fresh(at.line)) {
+        const id = FIRST_MEASURE.exec(eng.svg(at.line) ?? '')?.[1];
+        if (id) anchor.current = id;
+        at.line = undefined;
+      }
+      return;
+    }
+    if (lines) return;
+    if (at.moving) {
+      // Until the page we moved to is the one shown, a different page is not the reader turning it.
+      if (at.page === left) at.moving = false;
+      return;
+    }
+    if (at.page === left || !eng.fresh(left)) return;
+    const id = FIRST_MEASURE.exec(eng.svg(left) ?? '')?.[1]; // the reader turned the page
+    if (id) {
+      anchor.current = id;
+      at.page = left;
+    }
+  });
 
   // Remember where we are (first measure of the page) for next time.
   useEffect(() => {
@@ -419,6 +519,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         }
         lit = keep;
         const mi = measureAt(s, t);
+        markMeasure(mi >= 0 ? s.measures[mi].base : null); // every frame: the page may have been redrawn
         if (mi !== lastM && mi >= 0) {
           lastM = mi;
           const base = s.measures[mi].base;
@@ -446,6 +547,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     return () => {
       cancelAnimationFrame(raf);
       lit.forEach((el) => el.classList.remove('is-playing'));
+      markMeasure(null);
       stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -511,12 +613,15 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     if (!e) return;
     const els = e.notes.map((id) => document.getElementById(id)).filter((x): x is HTMLElement => !!x);
     els.forEach((el) => el.classList.add('is-heard'));
+    markMeasure(e.m);
     return () => els.forEach((el) => el.classList.remove('is-heard'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [following, follow.info.pos, follow.info.tick, eng.layoutKey, page]);
   useEffect(() => {
     if (following) return;
+    if (!playing) markMeasure(null);
     stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [following]);
 
   /** First measure on screen, as a measure number. */
@@ -898,11 +1003,14 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       editing={annotating}
       always
       before={
-        mode === 'lines' && (
-          <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
-            放大一行
-          </button>
-        )
+        <>
+          {onOriginal && !editing && !annotating && <ViewSwitch score={score} view="music" />}
+          {mode === 'lines' && (
+            <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
+              放大一行
+            </button>
+          )}
+        </>
       }
       after={
         <>
@@ -911,11 +1019,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             <button className="layer-chip" aria-pressed={lyrics} onClick={() => void updateProgress(score.id, { lyrics: !lyrics })}>
               <span className="layer-chip__dot" style={{ background: 'var(--warm)' }} />
               歌詞
-            </button>
-          )}
-          {onOriginal && (
-            <button className="layer-chip" onClick={onOriginal} title="看原本的 PDF／圖片">
-              原譜
             </button>
           )}
         </>
@@ -1353,7 +1456,7 @@ function TempoPop({ bpm, speed, onSpeed, hands, onHands, onClose }: { bpm: numbe
   return (
     <div className="pop pop--bottom" role="dialog" aria-label="播放速度與聲部">
       <div className="pop__row">
-        <strong className="garamond" style={{ fontSize: 22 }}>
+        <strong className="garamond" style={{ fontSize: 20 }}>
           ♩ {Math.round((bpm * speed) / 100)}
         </strong>
         <span className="sub">原速 ♩ {bpm} 的 {speed}%</span>

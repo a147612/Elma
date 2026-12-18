@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { IconBack, IconForward } from '../components/Icons';
 import { useScores, useSessions } from '../hooks/useLibrary';
 import { dayKey, minutes, monthDay, zhWeekday } from '../lib/format';
 import { sumLogs } from '../lib/practice/log';
@@ -7,7 +8,7 @@ import type { PracticeLog, Session } from '../lib/types';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 日記: what was practiced each day. The monthly 手紙 comes in a later phase. */
+/** 日記: the month at a glance, then what was practiced each day. The monthly 手紙 comes in a later phase. */
 export function Journal() {
   const since = useMemo(() => {
     const d = new Date();
@@ -36,26 +37,20 @@ export function Journal() {
           k,
           date: new Date(list[0].startedAt),
           total: list.reduce((a, s) => a + s.durationSec, 0),
-          songs: [...per.entries()].sort((a, b) => b[1] - a[1]).map(([id, sec]) => ({ id, sec, practice: practiceLine(logs.get(id)) })),
+          songs: [...per.entries()].sort((a, b) => b[1] - a[1]).map(([id, sec]) => ({ id, sec, practice: practiceParts(logs.get(id)) })),
         };
       });
   }, [sessions]);
 
   if (!sessions || !scores) return null;
   const titles = new Map(scores.map((s) => [s.id, s.title]));
-  const month = days.filter((d) => d.date.getMonth() === new Date().getMonth() && d.date.getFullYear() === new Date().getFullYear());
-  const monthSec = month.reduce((a, d) => a + d.total, 0);
 
   return (
     <div className="page page--narrow">
       <div className="page-head">
         <h1 className="page-title">日記</h1>
-        {month.length > 0 && (
-          <span className="sub" style={{ fontSize: 13 }}>
-            這個月 {month.length} 天 · {minutes(monthSec)}
-          </span>
-        )}
       </div>
+      {days.length > 0 && <MonthCalendar days={days} />}
       {days.length === 0 ? (
         <div className="card coming">
           <h2>還沒有紀錄</h2>
@@ -63,7 +58,7 @@ export function Journal() {
         </div>
       ) : (
         days.map((d) => (
-          <article className="card day" key={d.k}>
+          <article className="card day" key={d.k} id={`day-${d.k}`}>
             <div className="day__head">
               <span className="day__date">
                 {monthDay(d.date)}
@@ -80,9 +75,16 @@ export function Journal() {
                 <Link key={id} to={`/score/${id}`} className="day__song">
                   <span className="day__song-row">
                     <span className="ellipsis">{titles.get(id) ?? '（已刪除的琴譜）'}</span>
-                    <span className="sub">{minutes(sec)}</span>
+                    {/* One piece that day: its minutes are the day's, already in the corner. */}
+                    {d.songs.length > 1 && <span className="sub">{minutes(sec)}</span>}
                   </span>
-                  {practice && <span className="day__practice">{practice}</span>}
+                  {practice && (
+                    <span className="day__tags">
+                      {practice.map((t) => (
+                        <span key={t}>{t}</span>
+                      ))}
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>
@@ -93,17 +95,80 @@ export function Journal() {
   );
 }
 
-/** 「跟彈 3 輪 · 正確 92% · 循環 第 9–12 小節 · 練到 85%」 */
-function practiceLine(logs: PracticeLog[] | undefined): string | null {
+/** 「跟彈 3 輪」「正確 92%」「第 9–12 小節」「練到 85%」 as separate small tags. */
+function practiceParts(logs: PracticeLog[] | undefined): string[] | null {
   if (!logs?.length) return null;
   const sum = sumLogs(logs);
   const parts: string[] = [];
-  if (sum.rounds) parts.push(`跟彈 ${sum.rounds} 輪${sum.clean ? `（${sum.clean} 輪彈對）` : ''}`);
+  if (sum.rounds) parts.push(`跟彈 ${sum.rounds} 輪${sum.clean ? `・${sum.clean} 輪彈對` : ''}`);
   else parts.push('跟彈');
   if (sum.accuracy !== null) parts.push(`正確 ${Math.round(sum.accuracy * 100)}%`);
   const loops = [...new Set(logs.filter((l) => l.loop).map((l) => `${l.loop![0]}–${l.loop![1]}`))];
-  if (loops.length) parts.push(`循環 第 ${loops.slice(0, 2).join('、')} 小節`);
+  if (loops.length) parts.push(`第 ${loops.slice(0, 2).join('、')} 小節`);
   const pct = logs.map((l) => l.pct).filter((p): p is number => typeof p === 'number');
   if (pct.length) parts.push(`練到 ${Math.max(...pct)}%`);
-  return parts.join(' · ');
+  return parts;
+}
+
+/** One month at a glance: the more minutes in a day, the fuller its dot. Tap a day to jump to it. */
+function MonthCalendar({ days }: { days: { k: string; total: number }[] }) {
+  const [offset, setOffset] = useState(0);
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  const byKey = new Map(days.map((d) => [d.k, d.total]));
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const cells: (number | null)[] = [...Array.from({ length: first.getDay() }, () => null), ...Array.from({ length: count }, (_, i) => i + 1)];
+  const today = dayKey(now.getTime());
+  let practiced = 0;
+  let sec = 0;
+  for (let d = 1; d <= count; d++) {
+    const t = byKey.get(dayKey(new Date(first.getFullYear(), first.getMonth(), d).getTime()));
+    if (t) {
+      practiced++;
+      sec += t;
+    }
+  }
+  // Sessions are kept in view for the last two months.
+  const hasEarlier = offset === 0 && days.some((d) => d.k < dayKey(first.getTime()));
+  const level = (t: number) => (t >= 45 * 60 ? 4 : t >= 25 * 60 ? 3 : t >= 10 * 60 ? 2 : 1);
+  return (
+    <section className="card cal" aria-label="月曆">
+      <div className="cal__head">
+        <button className="icon-btn" aria-label="上個月" disabled={!hasEarlier} onClick={() => setOffset(-1)}>
+          <IconBack size={18} />
+        </button>
+        <div className="cal__title">
+          <span className="serif">
+            {first.getFullYear()} 年 {first.getMonth() + 1} 月
+          </span>
+          <span className="sub">{practiced ? `練了 ${practiced} 天・${minutes(sec)}` : '這個月還沒有紀錄'}</span>
+        </div>
+        <button className="icon-btn" aria-label="下個月" disabled={offset === 0} onClick={() => setOffset(0)}>
+          <IconForward size={18} />
+        </button>
+      </div>
+      <div className="cal__grid" role="grid">
+        {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
+          <span key={w} className="cal__w" aria-hidden="true">
+            {w}
+          </span>
+        ))}
+        {cells.map((d, i) => {
+          if (!d) return <span key={`x${i}`} />;
+          const k = dayKey(new Date(first.getFullYear(), first.getMonth(), d).getTime());
+          const t = byKey.get(k) ?? 0;
+          const cls = `cal__day${t ? ` cal__day--${level(t)}` : ''}${k === today ? ' is-today' : ''}`;
+          return t ? (
+            <button key={k} className={cls} aria-label={`${first.getMonth() + 1}月${d}日，練了 ${minutes(t)}`} onClick={() => document.getElementById(`day-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+              {d}
+            </button>
+          ) : (
+            <span key={k} className={cls}>
+              {d}
+            </span>
+          );
+        })}
+      </div>
+    </section>
+  );
 }

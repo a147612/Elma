@@ -4,7 +4,8 @@ import { FilterPanel } from '../components/FilterPanel';
 import { IconSearch } from '../components/Icons';
 import { useProgressMap, useScores } from '../hooks/useLibrary';
 import { resetFilters, setFilters, toggleIn, useFilterState } from '../lib/filterStore';
-import { SEARCH_FIELDS, matches } from '../lib/search';
+import { SEARCH_FIELDS, matches, sortScores } from '../lib/search';
+import { SongRow } from './Library';
 
 /** Phone search and filter screen; tablets and computers filter inside the library. */
 export function Search() {
@@ -12,7 +13,9 @@ export function Search() {
   const progress = useProgressMap();
   const { filters: f } = useFilterState();
   const navigate = useNavigate();
-  const count = useMemo(() => scores.filter((s) => matches(s, f, progress?.get(s.id))).length, [scores, f, progress]);
+  const found = useMemo(() => sortScores(scores.filter((s) => matches(s, f, progress?.get(s.id))), 'recent', progress ?? new Map()), [scores, f, progress]);
+  const count = found.length;
+  const typing = f.q.trim().length > 0;
   const done = () => navigate('/library?view=all');
 
   return (
@@ -53,8 +56,29 @@ export function Search() {
         ))}
       </div>
 
+      {typing && (
+        <section className="search-results" aria-label="搜尋結果">
+          {count ? (
+            <>
+              <div className="song-list">
+                {found.slice(0, 5).map((s) => (
+                  <SongRow key={s.id} s={s} />
+                ))}
+              </div>
+              {count > 5 && (
+                <button className="link-btn" onClick={done}>
+                  全部 {count} 首
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="sub">找不到「{f.q.trim()}」。試試讀音（haru）、作曲者，或放寬下面的條件。</p>
+          )}
+        </section>
+      )}
+
       <div className="section-head">
-        <h1 className="section-title" style={{ fontSize: 22 }}>
+        <h1 className="section-title" style={{ fontSize: 20 }}>
           篩選條件
         </h1>
         <span className="sub" style={{ fontSize: 13 }}>

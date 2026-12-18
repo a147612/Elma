@@ -69,7 +69,7 @@ export function MetronomeControls({ mode, score }: Props) {
         <div className="metro-tempo__num">
           <BpmNumber bpm={m.bpm} note={c.note} onSet={(n) => m.apply({ bpm: n })} />
           <span className="metro-tempo__mark">
-            <span className="garamond" style={{ fontStyle: 'italic', fontSize: 17 }}>
+            <span className="garamond" style={{ fontStyle: 'italic', fontSize: 18 }}>
               {mark.it}
             </span>{' '}
             · {mark.zh}
