@@ -212,7 +212,10 @@ export function measuresText(doc: MeiDoc, fromIdx: number, toIdx: number): strin
     const right = m.getAttribute('right');
     if (left === 'rptstart' || left === 'rptboth' || right === 'rptboth') head.push('|: repeat start');
     if (right === 'rptend' || right === 'rptboth') head.push(':| repeat end');
-    if (m.getAttribute('metcon') === 'false') head.push('pickup');
+    // Verovio marks every bar whose notes do not fill the meter metcon="false";
+    // only a short first bar is a real pickup, elsewhere it is a misread rhythm.
+    const pickup = i === 0 && m.getAttribute('metcon') === 'false';
+    if (pickup) head.push('pickup');
     out.push(head.join(' · '));
 
     const events = new Map<string, string>();
@@ -221,7 +224,7 @@ export function measuresText(doc: MeiDoc, fromIdx: number, toIdx: number): strin
       for (const ly of Array.from(st.children).filter((x) => x.localName === 'layer')) {
         const ln = ly.getAttribute('n') ?? '1';
         const ev = layerEvents(c, ly);
-        const beats = ev.hasMRest ? '' : Math.abs(ev.total - want) > 1e-6 && m.getAttribute('metcon') !== 'false' ? ` ⚠ ${fmtQ(ev.total)} of ${fmtQ(want)} beats` : '';
+        const beats = ev.hasMRest ? '' : Math.abs(ev.total - want) > 1e-6 && !pickup ? ` ⚠ ${fmtQ(ev.total)} of ${fmtQ(want)} beats` : '';
         out.push(`  ${staffLabel(sn, staves)} v${ln}${beats}: ${ev.parts.join(' · ') || '(empty)'}`);
         for (const x of Array.from(ly.getElementsByTagName('*'))) {
           const xid = idOf(x);
