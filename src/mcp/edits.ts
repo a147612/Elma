@@ -3,6 +3,7 @@ import {
   addControl,
   deleteNote,
   fillLyrics,
+  firstSingableIn,
   removeControl,
   removeLayer,
   restToNote,
@@ -22,7 +23,7 @@ import {
   type Dur,
 } from '../lib/music/edit';
 import { idOf, MeiDoc } from '../lib/music/mei';
-import { insertMeasure, rewriteStaff, setClef, setKey, setMeter, settleMetcon } from '../lib/music/structure';
+import { insertMeasure, rewriteStaff, setClef, setEnding, setKey, setMeter, settleMetcon } from '../lib/music/structure';
 import { jumpOf, type Jump } from '../lib/music/unfold';
 import { findMeasure, parsePitch, pitchName } from './musicText';
 
@@ -59,7 +60,7 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - rest_to_note {id, pitch}: turn a rest into a note of the same length
 - tie {id, on: true|false}: tie a note to the same pitch in the next event of its voice, or remove its tie
 - lyric {id, verse, text}: one syllable under a note/chord ("" removes it)
-- lyrics_from {id, verse, text}: paste a phrase from this note on, one syllable per note (kana split per mora, Latin words kept whole, "-" splits words)
+- lyrics_from {id, verse, text}: paste a phrase from this note on, one syllable per note (kana split per mora, Latin words kept whole, "-" splits words). Instead of id, {measure, staff?: 1|2} starts at the first sung note of that measure (RH by default). Text with "/" is split only at "/": one piece per note, so a note can carry two kana ("あ/な/どう/し") and an empty piece leaves a note without words ("/ /あ")
 - hide / show {id}: hide a note (kept in the file, not shown or played) or show it again
 - mark {id, kind: "dynam"|"hairpin"|"dir"|"tempo"|"fermata"|"pedal", text?, form?: "cres"|"dim", bpm?, dir?: "down"|"up"}: add a mark at a note
 - text {id, text}: change the words of a chord name, dynamic, direction or tempo mark
@@ -70,6 +71,7 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - meter {measure, text: "2/4"}: time signature from this measure on (set it back on the measure after a one-bar change)
 - clef {measure, staff, kind: "G"|"F"}: clef of a staff from this measure on (removes a wrong clef change there)
 - key {measure, text: "1b"|"2#"|"0"}: key signature of both staves from this measure on (removes a wrong key change there, e.g. one staff read without its flat); the notes after it sound in that key
+- ending {measure: 8 or "8-20", text: "1"|"2"|"1,2"|""}: make these measures one 1./2. ending (bracket) with that number, replacing endings on them; text "" takes the endings off those measures. Play order follows (a repeat end goes in the last measure of the 1. ending)
 - add_measure {measure, side: "after"|"before"}: add an empty measure (whole-bar rests) next to this one, for a measure the recogniser left out; later measures are renumbered. Fill it with rewrite`;
 
 const ACCID: Record<string, 's' | 'f' | 'n' | null> = { sharp: 's', '#': 's', flat: 'f', b: 'f', natural: 'n', none: null };
@@ -167,9 +169,18 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       return `${id} verse ${o.verse ?? 1}: "${o.text ?? ''}"`;
     }
     case 'lyrics_from': {
-      const id = needId(o);
-      const syl = splitLyrics(o.text ?? '');
-      if (!syl.length) throw new Error('lyrics_from: no syllables in text');
+      let id: string;
+      if (o.id) id = needId(o);
+      else {
+        const m = doc.el(measureId(doc, o))!;
+        const staff = Number(o.staff ?? 1);
+        const first = firstSingableIn(doc, m, staff);
+        if (!first) throw new Error(`lyrics_from: m${m.getAttribute('n')} has no note to sing in staff ${staff}`);
+        id = first;
+      }
+      const text = o.text ?? '';
+      const syl = text.includes('/') ? text.split('/').map((x) => x.trim()) : splitLyrics(text);
+      if (!syl.some(Boolean)) throw new Error('lyrics_from: no syllables in text');
       const r = fillLyrics(doc, id, Number(o.verse ?? 1), syl);
       return `verse ${o.verse ?? 1}: ${syl.length} syllables from ${id} (last on ${r.select})`;
     }
@@ -266,6 +277,16 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       const fifths = Number(t[1]) * (t[2] === 'b' || t[2] === '♭' ? -1 : 1);
       const m = doc.el(mid)!;
       return `m${m.getAttribute('n')}: key ${setKey(doc, m, fifths)}`;
+    }
+    case 'ending': {
+      const ref = String(o.measure ?? '').trim();
+      const r = /^([^\s–-]+)\s*(?:[-–]\s*([^\s–-]+))?$/.exec(ref);
+      if (!r) throw new Error('ending: measure like 8 or "8-20"');
+      const first = findMeasure(doc, r[1]);
+      const last = r[2] ? findMeasure(doc, r[2]) : first;
+      const what = setEnding(doc, first, last, o.on === false ? '' : String(o.text ?? ''));
+      const span = first === last ? `m${first.getAttribute('n')}` : `m${first.getAttribute('n')}–${last.getAttribute('n')}`;
+      return `${span}: ending ${what}`;
     }
     case 'add_measure': {
       const mid = measureId(doc, o);

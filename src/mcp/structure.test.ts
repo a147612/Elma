@@ -10,6 +10,8 @@ import { clefAt, parseStaffText } from '../lib/music/structure';
 import { applyEdits } from './edits';
 import { installDom } from './dom';
 import { measuresText } from './musicText';
+import { playOrder } from '../lib/music/unfold';
+import { viewCopy } from '../lib/music/view';
 import xml from '../lib/music/__fixtures__/test.musicxml?raw';
 
 let mei = '';
@@ -206,5 +208,59 @@ describe('key', () => {
     for (const x of Array.from(st)) if (x.localName === 'layer' && x.getAttribute('n') === '5') x.setAttribute('n', '1');
     applyEdits(doc, [{ op: 'rewrite', measure: 7, staff: 2, text: 'C3/1' }]);
     expect(read(doc, 7)).toContain('LH v5: C3/1');
+  });
+});
+
+describe('ending', () => {
+  const order = (doc: MeiDoc) => playOrder(doc).map((i) => i + 1);
+  /** Measures Verovio plays in the app's view (sections rebuilt, expansion written). */
+  const played = (doc: MeiDoc) => {
+    expect(tk.loadData(viewCopy(new MeiDoc(doc.toString()), { showHidden: false, lyrics: true }))).toBeTruthy();
+    const map = tk.renderToTimemap({ includeMeasures: true }) as { measureOn?: string }[];
+    return map.filter((e) => e.measureOn).length;
+  };
+
+  it('takes endings off and puts new ones on, and the play order follows', () => {
+    const doc = new MeiDoc(mei);
+    expect(order(doc)).toEqual([1, 2, 3, 1, 2, 4, 5, 6, 7, 8]);
+    const out = applyEdits(doc, [{ op: 'ending', measure: '3-4', text: '' }]);
+    expect(out[0]).toBe('m3–4: ending none');
+    expect(doc.all('ending')).toHaveLength(0);
+    expect(order(doc)).toEqual([1, 2, 3, 1, 2, 3, 4, 5, 6, 7, 8]);
+    applyEdits(doc, [
+      { op: 'ending', measure: '2-3', text: '1' },
+      { op: 'ending', measure: 4, text: '2.' },
+    ]);
+    expect(doc.all('ending').map((e) => [e.getAttribute('n'), doc.all('measure', e).map((m) => m.getAttribute('n')).join(' ')])).toEqual([
+      ['1', '2 3'],
+      ['2', '4'],
+    ]);
+    expect(order(doc)).toEqual([1, 2, 3, 1, 4, 5, 6, 7, 8]);
+    expect(read(doc, 2)).toContain('ending 1');
+    expect(played(doc)).toBe(9);
+    play(doc);
+  });
+
+  it('replaces a wrong one-measure ending with a longer one', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [{ op: 'ending', measure: '3-5', text: '1' }]);
+    expect(doc.all('ending').map((e) => doc.all('measure', e).length)).toEqual([3]);
+    expect(() => applyEdits(doc, [{ op: 'ending', measure: '5-4', text: '1' }])).toThrow(/cannot come before/);
+    play(doc);
+  });
+});
+
+describe('lyrics_from', () => {
+  it('starts at a measure and splits only at "/" when there is one', () => {
+    const doc = new MeiDoc(mei);
+    const out = applyEdits(doc, [{ op: 'lyrics_from', measure: 2, verse: 1, text: 'どう/ /し' }]);
+    expect(out[0]).toMatch(/^verse 1: 3 syllables from /);
+    const text = read(doc, 2);
+    // Two kana on one note, the empty piece takes the second note's words off, the rest stays.
+    expect(text).toContain('「1:どう 2:か」');
+    expect(text).toMatch(/G4\/4 \(\w+\) 「2:り」/);
+    expect(text).toContain('「1:し 2:が」');
+    expect(text).toContain('「1:る 2:さ」');
+    expect(() => applyEdits(doc, [{ op: 'lyrics_from', measure: 2, staff: 1, text: '/ /' }])).toThrow(/no syllables/);
   });
 });
