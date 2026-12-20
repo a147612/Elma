@@ -22,7 +22,7 @@ import {
   type Dur,
 } from '../lib/music/edit';
 import { idOf, MeiDoc } from '../lib/music/mei';
-import { insertMeasure, rewriteStaff, setClef, setMeter, settleMetcon } from '../lib/music/structure';
+import { insertMeasure, rewriteStaff, setClef, setKey, setMeter, settleMetcon } from '../lib/music/structure';
 import { jumpOf, type Jump } from '../lib/music/unfold';
 import { findMeasure, parsePitch, pitchName } from './musicText';
 
@@ -69,6 +69,7 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - rewrite {measure, staff: 1|2, text}: write one staff of a measure out again when it is too garbled to fix note by note. All its voices become one voice with exactly these events, which must fill the bar: "D5/8 E5/16 F5/16 G5/8. A5/16 [Bb3 F4]/2 r/4 A5/8~ C6/4" (sounding pitch/duration, dots after the duration, [..] a chord, ~ tie to the same pitch in the next event, r rest, s invisible space, R alone = whole-bar rest). Beams by beat and accidentals are added automatically; marks on the old notes go, ties from the previous measure stay
 - meter {measure, text: "2/4"}: time signature from this measure on (set it back on the measure after a one-bar change)
 - clef {measure, staff, kind: "G"|"F"}: clef of a staff from this measure on (removes a wrong clef change there)
+- key {measure, text: "1b"|"2#"|"0"}: key signature of both staves from this measure on (removes a wrong key change there, e.g. one staff read without its flat); the notes after it sound in that key
 - add_measure {measure, side: "after"|"before"}: add an empty measure (whole-bar rests) next to this one, for a measure the recogniser left out; later measures are renumbered. Fill it with rewrite`;
 
 const ACCID: Record<string, 's' | 'f' | 'n' | null> = { sharp: 's', '#': 's', flat: 'f', b: 'f', natural: 'n', none: null };
@@ -257,6 +258,14 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       if (!staff) throw new Error('clef: needs staff');
       const m = doc.el(mid)!;
       return `m${m.getAttribute('n')} staff ${staff}: clef ${setClef(doc, m, staff, String(o.kind ?? ''))}`;
+    }
+    case 'key': {
+      const mid = measureId(doc, o);
+      const t = /^\s*(\d)\s*([b#♭♯])?\s*$/.exec(o.text ?? '');
+      if (!t || (Number(t[1]) > 0 && !t[2])) throw new Error('key: text like "1b", "2#" or "0"');
+      const fifths = Number(t[1]) * (t[2] === 'b' || t[2] === '♭' ? -1 : 1);
+      const m = doc.el(mid)!;
+      return `m${m.getAttribute('n')}: key ${setKey(doc, m, fifths)}`;
     }
     case 'add_measure': {
       const mid = measureId(doc, o);

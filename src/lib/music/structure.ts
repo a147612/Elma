@@ -1,5 +1,5 @@
 import { toggleTie } from './edit';
-import { alterAccid, closest, idOf, MeiDoc, type Meter } from './mei';
+import { alterAccid, closest, idOf, keySigString, MeiDoc, type Meter } from './mei';
 
 // Bigger repairs for recognised scores that the note-by-note edits cannot
 // make: write a staff of a measure out again, change the meter or clef from
@@ -79,6 +79,22 @@ function pointingAt(doc: MeiDoc, ids: Set<string>): Element[] {
   return out;
 }
 
+/** The voice number this staff uses in most measures (Verovio numbers the left hand's from 5). */
+function usualLayer(doc: MeiDoc, staffN: number): string {
+  const count = new Map<string, number>();
+  for (const m of doc.measures()) {
+    const st = staffEl(m, staffN);
+    const ly = st && Array.from(st.children).find((c) => c.localName === 'layer');
+    if (!ly || !doc.all('note', ly).length) continue;
+    const n = ly.getAttribute('n') ?? '1';
+    count.set(n, (count.get(n) ?? 0) + 1);
+  }
+  let best = '1';
+  let most = 0;
+  for (const [n, c] of count) if (c > most) [best, most] = [n, c];
+  return best;
+}
+
 /** Beats that beams group by: a dotted quarter in 6/8, 9/8, 12/8, else a quarter. */
 function beatLength(m: Meter): number {
   return m.unit === 8 && m.count % 3 === 0 && m.count > 3 ? 1.5 : 1;
@@ -106,7 +122,7 @@ export function rewriteStaff(doc: MeiDoc, measure: Element, staffN: number, text
     measure.insertBefore(staff, after ? after.nextSibling : measure.firstChild);
   }
   const layers = Array.from(staff.children).filter((c) => c.localName === 'layer');
-  const layerN = layers[0]?.getAttribute('n') ?? '1';
+  const layerN = usualLayer(doc, staffN);
 
   // What goes away, and the ties that come in from the previous measure.
   const gone = new Set<string>();
@@ -270,6 +286,72 @@ export function setMeter(doc: MeiDoc, measure: Element, count: number, unit: num
   }
   doc.reindex();
   return `${count}/${unit}`;
+}
+
+// ---- key ---------------------------------------------------------------------
+
+function clearKey(def: Element) {
+  for (const a of ['key.sig', 'key.mode', 'key.sig.show', 'keysig']) def.removeAttribute(a);
+  for (const c of Array.from(def.children)) if (c.localName === 'keySig' || c.localName === 'keyAccid') def.removeChild(c);
+}
+
+function keyChangeBefore(m: Element): boolean {
+  return before(m).some((d) => {
+    const defs = d.localName === 'scoreDef' ? [d, ...Array.from(d.getElementsByTagName('*')).filter((x) => x.localName === 'staffDef')] : d.localName === 'staffDef' ? [d] : [];
+    return defs.some((x) => x.hasAttribute('key.sig') || Array.from(x.children).some((c) => c.localName === 'keySig'));
+  });
+}
+
+/**
+ * Key signature of every staff from this measure on (`fifths`: −7 … 7, flats
+ * negative). Removes key changes standing there (e.g. one staff read without
+ * its flat) and spells the notes that follow, up to the next change, in it.
+ */
+export function setKey(doc: MeiDoc, measure: Element, fifths: number): string {
+  if (!Number.isInteger(fifths) || fifths < -7 || fifths > 7) throw new Error('key: like "1b", "2#", "0"');
+  const all = doc.measures();
+  const i = all.indexOf(measure);
+  for (const d of before(measure)) {
+    if (d.localName !== 'scoreDef' && d.localName !== 'staffDef') continue;
+    clearKey(d);
+    for (const sd of Array.from(d.getElementsByTagName('*')).filter((x) => x.localName === 'staffDef')) clearKey(sd);
+    if (d.localName === 'scoreDef') {
+      for (const sd of Array.from(d.getElementsByTagName('*')).filter((x) => x.localName === 'staffDef')) {
+        const bare = Array.from(sd.attributes).every((a) => a.name === 'n' || a.name === 'xml:id' || a.localName === 'id');
+        if (bare && !sd.children.length) sd.parentNode?.removeChild(sd);
+      }
+      for (const g of doc.all('staffGrp', d)) if (!g.children.length) g.parentNode?.removeChild(g);
+      if (isEmptyDef(d)) d.parentNode?.removeChild(d);
+    }
+  }
+  if (i <= 0) {
+    const main = doc.all('scoreDef')[0];
+    if (!main) throw new Error('no scoreDef');
+    for (const sd of doc.all('staffDef', main)) clearKey(sd);
+    clearKey(main);
+    main.insertBefore(doc.create('keySig', { sig: keySigString(fifths) }), main.firstChild);
+  }
+  doc.reindex();
+  const wrong = Array.from({ length: doc.staffCount() }, (_, k) => k + 1).some((n) => doc.keyAt(staffEl(measure, n) ?? measure) !== fifths);
+  if (wrong) {
+    const def = doc.create('scoreDef');
+    def.appendChild(doc.create('keySig', { sig: keySigString(fifths) }));
+    measure.parentNode!.insertBefore(def, measure);
+    doc.reindex();
+  }
+  // Spell the notes in the new key, up to the next key change.
+  for (let k = Math.max(0, i); k < all.length; k++) {
+    if (k > i && keyChangeBefore(all[k])) break;
+    for (const n of doc.all('note', all[k])) {
+      if (doc.writtenAccid(n)) continue;
+      n.removeAttribute('accid.ges');
+      for (const c of Array.from(n.children)) if (c.localName === 'accid' && !c.getAttribute('accid')) n.removeChild(c);
+      const alter = doc.impliedAlter(n);
+      if (alter !== 0) n.setAttribute('accid.ges', alterAccid(alter));
+    }
+  }
+  doc.reindex();
+  return keySigString(fifths);
 }
 
 // ---- clef ----------------------------------------------------------------------

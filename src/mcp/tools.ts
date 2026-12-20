@@ -156,7 +156,7 @@ export const TOOLS: Tool[] = [
           items: {
             type: 'object',
             properties: {
-              op: { type: 'string', enum: ['pitch', 'accidental', 'duration', 'delete', 'add_note', 'rest_to_note', 'tie', 'lyric', 'lyrics_from', 'hide', 'show', 'mark', 'text', 'repeat', 'jump', 'remove_voice', 'rewrite', 'meter', 'clef', 'add_measure'] },
+              op: { type: 'string', enum: ['pitch', 'accidental', 'duration', 'delete', 'add_note', 'rest_to_note', 'tie', 'lyric', 'lyrics_from', 'hide', 'show', 'mark', 'text', 'repeat', 'jump', 'remove_voice', 'rewrite', 'meter', 'clef', 'key', 'add_measure'] },
               id: { type: 'string' },
               measure: { type: ['integer', 'string'] },
               pitch: { type: 'string' },

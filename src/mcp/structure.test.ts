@@ -173,3 +173,38 @@ describe('add_measure', () => {
     play(doc);
   });
 });
+
+describe('key', () => {
+  it('puts back a flat one staff lost and spells its notes', () => {
+    const doc = new MeiDoc(mei);
+    // Recognition gave the left hand of m5 no key while the right hand has 1♭.
+    applyEdits(doc, [{ op: 'key', measure: 1, text: '1b' }]);
+    const m5 = doc.measures()[4];
+    const def = doc.create('scoreDef');
+    const grp = doc.create('staffGrp');
+    const sd = doc.create('staffDef', { n: 2 });
+    sd.appendChild(doc.create('keySig', { sig: '0' }));
+    grp.appendChild(sd);
+    def.appendChild(grp);
+    m5.parentNode!.insertBefore(def, m5);
+    doc.reindex();
+    applyEdits(doc, [{ op: 'rewrite', measure: 5, staff: 2, text: 'B2/2 B3/2' }]);
+    expect(read(doc, 5)).toContain('key LH 0');
+    expect(read(doc, 5)).toContain('LH v5: B2/2');
+    applyEdits(doc, [{ op: 'key', measure: 5, text: '1b' }]);
+    const text = read(doc, 5);
+    expect(text).not.toContain('key');
+    expect(text).toContain('LH v5: B♭2/2');
+    expect(doc.all('note', doc.measures()[4]).filter((n) => n.getAttribute('accid.ges') === 'f').length).toBeGreaterThan(0);
+    play(doc);
+  });
+
+  it('uses the voice number the staff usually has', () => {
+    const doc = new MeiDoc(mei);
+    // A measure whose left hand recognition put in voice 1.
+    const st = doc.measures()[6].getElementsByTagName('*');
+    for (const x of Array.from(st)) if (x.localName === 'layer' && x.getAttribute('n') === '5') x.setAttribute('n', '1');
+    applyEdits(doc, [{ op: 'rewrite', measure: 7, staff: 2, text: 'C3/1' }]);
+    expect(read(doc, 7)).toContain('LH v5: C3/1');
+  });
+});

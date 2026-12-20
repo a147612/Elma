@@ -199,12 +199,16 @@ export function measuresText(doc: MeiDoc, fromIdx: number, toIdx: number): strin
     const head: string[] = [`m${n} (${id})`, `${meter.count}/${meter.unit}`];
     const prev = list[i - 1]?.el;
     if (!prev || doc.meterAt(prev).count !== meter.count || doc.meterAt(prev).unit !== meter.unit) head.push('[meter]');
-    const firstNote = doc.all('note', m)[0];
-    const key = firstNote ? doc.keyAt(firstNote) : null;
-    if (key !== null) {
-      const prevNote = prev ? doc.all('note', prev)[0] : null;
-      const pk = prevNote ? doc.keyAt(prevNote) : null;
-      if (!prev || (pk !== null && pk !== key)) head.push(`key ${keyText(key)}`);
+    // Key per staff (a staff read without its key signature shows up here).
+    const staffKey = (meas: Element, sn: number) => {
+      const st = Array.from(meas.children).find((x) => x.localName === 'staff' && Number(x.getAttribute('n') ?? 1) === sn);
+      return doc.keyAt(st ?? meas);
+    };
+    const keys = Array.from({ length: staves }, (_, j) => staffKey(m, j + 1));
+    const prevKeys = prev ? Array.from({ length: staves }, (_, j) => staffKey(prev, j + 1)) : null;
+    if (!prevKeys || keys.some((k, j) => k !== prevKeys[j])) {
+      if (keys.every((k) => k === keys[0])) head.push(`key ${keyText(keys[0])}`);
+      else keys.forEach((k, j) => head.push(`key ${staffLabel(j + 1, staves)} ${keyText(k)}`));
     }
     // Clef changes written in a definition just before this measure.
     for (let e = m.previousElementSibling; e && e.localName !== 'measure'; e = e.previousElementSibling) {
