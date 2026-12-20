@@ -678,16 +678,6 @@ a {
   font-size: var(--fs-small);
   opacity: 0.85;
 }
-.hero__bar {
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--on-accent-soft);
-}
-.hero__bar > div {
-  height: 4px;
-  border-radius: var(--r-pill);
-  background: var(--on-accent);
-}
 .hero__actions {
   display: flex;
   gap: 10px;
@@ -3358,6 +3348,16 @@ button.beat-dot {
   background: var(--accent);
   color: var(--on-accent);
 }
+/* 練習 with an A–B stretch set: the stretch, in the accent colour. */
+.practice-btn--loop {
+  color: var(--accent);
+}
+.practice-btn__range {
+  font-size: var(--fs-base);
+  line-height: 1;
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+}
 .follow-btn--on[aria-pressed='true'] {
   color: var(--on-accent);
 }
@@ -4111,20 +4111,22 @@ button.beat-dot::after {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-/* ---- 首頁: one card, one tap; where you stopped is said once ---------------------- */
+/* ---- 首頁: one card, one tap; the last piece and how much it was played this week ---- */
 .hero--link {
   text-decoration: none;
 }
-.hero__progress {
+.hero__stats {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--on-accent-soft);
   font-size: var(--fs-small);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.hero__progress .hero__bar {
-  flex: 1;
+  letter-spacing: 0.02em;
+  opacity: 0.92;
 }
 .hero--link:active .hero__primary {
   transform: scale(0.97);
@@ -4151,11 +4153,8 @@ button.beat-dot::after {
   fill: var(--accent);
   fill-opacity: 0.16;
 }
-[data-theme='dark'] .hero__bar {
-  background: rgba(236, 229, 213, 0.16);
-}
-[data-theme='dark'] .hero__bar > div {
-  background: var(--accent);
+[data-theme='dark'] .hero__stats {
+  border-top-color: rgba(236, 229, 213, 0.16);
 }
 [data-theme='dark'] .hero__primary {
   background: var(--accent);
