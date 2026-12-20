@@ -64,6 +64,8 @@ function createEngine() {
         withPitches: !!opts.withPitches,
         returnMei: !!opts.returnMei,
       }),
+    /** Measures on each line as Verovio fills them; replaces the loaded document. */
+    lineRuns: (mei: string, options: VerovioOptions, transpose = '', forced = false) => call<number[]>('lineRuns', { mei, options, transpose, forced }),
     relayout: (options: VerovioOptions) => call<{ pages: number }>('relayout', { options }),
     page: (n: number) => call<string>('page', { n }),
     timing: () => call<Timing>('timing', {}),

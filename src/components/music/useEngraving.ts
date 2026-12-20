@@ -4,6 +4,7 @@ import { MeiDoc } from '../../lib/music/mei';
 import { player } from '../../lib/music/player';
 import { buildSchedule, factsOf, type Facts, type Schedule } from '../../lib/music/schedule';
 import { verovio } from '../../lib/music/verovio';
+import { capBreaks, capLines, LINE_SLACK, withForcedBreaks, withLineBreaks } from '../../lib/music/lines';
 import { addNoteNames, transposeArg, viewCopy, widenCjk } from '../../lib/music/view';
 import type { NoteNames } from '../../lib/settings';
 import type { Hands } from '../../lib/types';
@@ -13,7 +14,11 @@ import type { Hands } from '../../lib/types';
 
 export type MusicLayout =
   | { kind: 'pages'; w: number; h: number }
-  | { kind: 'lines'; w: number; perLine: number };
+  /**
+   * One line at a time (phone landscape): as many measures a line as fit, at
+   * most `perLine`. `big` is 放大一行.
+   */
+  | { kind: 'lines'; w: number; perLine: number; big: boolean };
 
 export type EngraveParams = {
   scoreId: string;
@@ -60,6 +65,10 @@ export function layoutOptions(layout: MusicLayout, staffPx: number): VerovioOpti
       pageHeight: 6000,
       adjustPageHeight: true,
       breaks: 'encoded',
+      // 放大一行 enlarges the notes 1.5 times but the words only about 1.2
+      // times (lyric size 3.6 instead of 4.5), so a dense line still holds
+      // two measures. Note names follow in CSS (.music-stage--big).
+      ...(layout.big ? { lyricSize: 3.6, lyricWordSpace: 0.6 } : {}),
       pageMarginTop: 30,
       pageMarginBottom: 20,
       pageMarginLeft: 30,
@@ -113,13 +122,18 @@ export function useEngraving(p: EngraveParams): Engraving {
   const [svgs, setSvgs] = useState<Map<number, { key: string; svg: string }>>(new Map());
   const gen = useRef(0);
   const loadedDocKey = useRef('');
+  /** The music as drawn (names added, transposed), before any line breaks. */
+  const prepared = useRef<{ key: string; view: string; text: string; transpose: string } | null>(null);
   const inflight = useRef(new Set<number>());
   const measurePage = useRef(new Map<string, number>());
   const timingRef = useRef<{ key: string; facts: Facts; timing: Awaited<ReturnType<typeof verovio.timing>> } | null>(null);
 
   const layoutOpts = p.layout ? layoutOptions(p.layout, p.staffPx) : null;
-  const measuresPerLine = p.layout?.kind === 'lines' ? p.layout.perLine : null;
-  const docKey = p.doc ? `${p.rev}|${p.transpose}|${p.names}|${p.lyrics}|${p.showHidden}|${measuresPerLine ?? ''}` : '';
+  const lines = p.layout?.kind === 'lines' ? p.layout : null;
+  const musicKey = p.doc ? `${p.scoreId}|${p.rev}|${p.transpose}|${p.names}|${p.lyrics}|${p.showHidden}` : '';
+  // Line by line, where the lines break depends on the layout too: a new
+  // layout is a new document. Pages are only laid out again.
+  const docKey = musicKey && lines ? `${musicKey}|${lines.perLine}|${JSON.stringify(layoutOpts)}` : musicKey;
   const layoutKey = layoutOpts ? `${docKey}|${JSON.stringify(layoutOpts)}` : '';
 
   useEffect(() => {
@@ -133,22 +147,41 @@ export function useEngraving(p: EngraveParams): Engraving {
         if (loadedDocKey.current === docKey) {
           pages = (await verovio.relayout(layoutOpts)).pages;
         } else {
-          const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics, measuresPerLine });
-          const tr = transposeArg(p.transpose);
-          let text = view;
-          if (p.names !== 'off') {
-            const r1 = await verovio.load(view, layoutOpts, tr, { withPitches: true, returnMei: true });
-            if (stale()) return;
-            text = addNoteNames(r1.mei!, r1.pitches ?? {}, p.names);
-            pages = (await verovio.load(widenCjk(text), layoutOpts, '')).pages;
-          } else {
-            pages = (await verovio.load(widenCjk(view), layoutOpts, tr)).pages;
+          let prep = prepared.current?.key === musicKey ? prepared.current : null;
+          if (!prep) {
+            const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics });
+            const tr = transposeArg(p.transpose);
+            if (p.names !== 'off') {
+              // Only for the sounding pitches (after transposing): no lines needed.
+              const r1 = await verovio.load(view, { ...layoutOpts, breaks: 'none' }, tr, { withPitches: true, returnMei: true });
+              if (stale()) return;
+              prep = { key: musicKey, view, text: widenCjk(addNoteNames(r1.mei!, r1.pitches ?? {}, p.names)), transpose: '' };
+            } else prep = { key: musicKey, view, text: widenCjk(view), transpose: tr };
+            prepared.current = prep;
           }
+          let text = prep.text;
+          if (lines) {
+            // How many measures each line holds (lines.ts).
+            const slack = lines.big ? LINE_SLACK.big : LINE_SLACK.normal;
+            const fill = { ...layoutOpts, pageWidth: Math.floor((layoutOpts.pageWidth as number) * slack) };
+            let runs = await verovio.lineRuns(text, fill, prep.transpose);
+            if (stale()) return;
+            const cuts = capBreaks(runs, lines.perLine);
+            if (cuts.length) {
+              runs = await verovio.lineRuns(withForcedBreaks(text, cuts), fill, prep.transpose, true);
+              if (stale()) return;
+            }
+            text = withLineBreaks(text, capLines(runs, lines.perLine));
+          }
+          pages = (await verovio.load(text, layoutOpts, prep.transpose)).pages;
           if (stale()) return;
           loadedDocKey.current = docKey;
-          const timing = await verovio.timing();
-          if (stale()) return;
-          timingRef.current = { key: docKey, facts: factsOf(new MeiDoc(view)), timing };
+          // Timing follows the music, not the lines.
+          if (timingRef.current?.key !== musicKey) {
+            const timing = await verovio.timing();
+            if (stale()) return;
+            timingRef.current = { key: musicKey, facts: factsOf(new MeiDoc(prep.view)), timing };
+          }
         }
         if (stale()) return;
         measurePage.current = new Map();

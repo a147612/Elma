@@ -348,7 +348,7 @@ export function MusicViewer({
   const musicLayout: MusicLayout | null = !stage.w
     ? null
     : mode === 'lines'
-      ? { kind: 'lines', w: Math.min(stage.w, 1100), perLine: bigLine ? 3 : 4 }
+      ? { kind: 'lines', w: Math.min(stage.w, 1100), perLine: bigLine ? 3 : 4, big: bigLine }
       : mode === 'scroll'
         ? { kind: 'pages', w: stage.w, h: 60000 }
         : mode === 'spread'

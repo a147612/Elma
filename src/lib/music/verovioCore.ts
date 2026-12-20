@@ -4,6 +4,7 @@
 import type { VerovioToolkit } from 'verovio/esm';
 import type { VerovioOptions } from 'verovio';
 import type { TimeEntry } from './verovioTypes';
+import { measureIds } from './lines';
 
 export const BASE_OPTIONS: VerovioOptions = {
   header: 'none',
@@ -61,6 +62,30 @@ export function makeHandlers(toolkit: () => VerovioToolkit) {
         }
       }
       return { pages: t.getPageCount(), mei: a.returnMei ? mei : null, pitches };
+    },
+
+    /**
+     * How many measures Verovio puts on each line of `options.pageWidth`, in
+     * order: filled freely (breaks 'auto'), or with `forced` also around the
+     * line breaks written in (breaks 'line'). Replaces the loaded document.
+     */
+    lineRuns(a: { mei: string; options: VerovioOptions; transpose: string; forced?: boolean }) {
+      const t = toolkit();
+      t.resetOptions();
+      // One line a page: a measure's page number is its line.
+      t.setOptions({ ...BASE_OPTIONS, ...a.options, breaks: a.forced ? 'line' : 'auto', systemMaxPerPage: 1, adjustPageHeight: true, transpose: a.transpose });
+      if (!t.loadData(a.mei)) throw new Error('樂譜引擎讀不了這份樂譜');
+      const runs: number[] = [];
+      let line = 0;
+      for (const id of measureIds(a.mei)) {
+        const n = t.getPageWithElement(id);
+        if (!runs.length || (n > 0 && n !== line)) {
+          runs.push(0);
+          if (n > 0) line = n;
+        }
+        runs[runs.length - 1]++;
+      }
+      return runs;
     },
 
     /** New page size or spacing without reloading the document. */
