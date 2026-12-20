@@ -82,7 +82,9 @@ export class Library {
     const gz = gzipSync(strToU8(text), { level: 6 });
     const ref: FileRef = { id: newId(), role: 'mei', mime: MEI_MIME, size: gz.length, name: 'score.mei.gz' };
     await this.b.writeFile(ref.id, gz, MEI_MIME);
-    const next: Score = { ...score, music: { ...music, file: ref, fixes: Math.max(0, music.fixes + fixesAdded) } };
+    // Added measures count too (the library shows it).
+    const measures = text.match(/<measure\b/g)?.length ?? music.measures;
+    const next: Score = { ...score, music: { ...music, file: ref, fixes: Math.max(0, music.fixes + fixesAdded), measures } };
     const nextRow = toRow('score', next as unknown as Record<string, unknown>, this.b.now(), row);
     const ok = await this.b.putRecordIf(nextRow, ['music', 'file', 'id'], music.file.id);
     if (!ok) {
