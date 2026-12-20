@@ -2731,6 +2731,10 @@ button.beat-dot {
   font-size: 320px;
   font-weight: 500;
 }
+/* 放大一行 draws lyrics at 80 % (lyricSize 3.6 instead of 4.5): names too. */
+.music-stage--lines.music-stage--big .music-page__svg g.verse.elma-name tspan[font-size] {
+  font-size: 256px;
+}
 .music-page__svg g.verse:not(.elma-name) {
   color: var(--lyric);
   font-family: var(--font-serif);

@@ -4,16 +4,14 @@ import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, parseKeySig, stepInd
 import { withExpansion } from './unfold';
 
 // What Verovio engraves is a copy of the stored score, adjusted for the view:
-// hidden notes taken out (or dimmed while editing), lyrics on or off, line
-// breaks for the phone's landscape layout, and note names written under the
-// notes as extra lyric lines (so Verovio makes room for them).
+// hidden notes taken out (or dimmed while editing), lyrics on or off, and note
+// names written under the notes as extra lyric lines (so Verovio makes room
+// for them). Line breaks for the phone's landscape layout: lines.ts.
 
 export type ViewOptions = {
   /** Editing: show hidden notes dimmed instead of removing them. */
   showHidden: boolean;
   lyrics: boolean;
-  /** Fixed measures per line (phone landscape); each line becomes a page. */
-  measuresPerLine?: number | null;
   /** Printing: our own title block and page numbers instead of the recognised header. */
   head?: PrintHead | null;
 };
@@ -46,7 +44,6 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   // Play order from the repeat and jump marks as they are now (edits too).
   withExpansion(doc);
   if (o.head) setPrintHead(doc, o.head);
-  if (o.measuresPerLine) fixedLines(doc, o.measuresPerLine);
   return doc.toString();
 }
 
@@ -173,17 +170,6 @@ function replaceWithSpace(doc: MeiDoc, el: Element) {
   const id = idOf(el);
   if (id) space.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:id', id);
   el.parentNode.replaceChild(space, el);
-}
-
-/** Every `n` measures a line break, and every line its own page. */
-function fixedLines(doc: MeiDoc, n: number) {
-  for (const tag of ['sb', 'pb']) for (const b of doc.all(tag)) b.parentNode?.removeChild(b);
-  const measures = doc.measures();
-  measures.forEach((m, i) => {
-    if (i === 0 || i % n !== 0) return;
-    const pb = doc.doc.createElementNS(m.namespaceURI, 'pb');
-    m.parentNode!.insertBefore(pb, m);
-  });
 }
 
 /**

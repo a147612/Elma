@@ -14,6 +14,7 @@ import { addNoteNames, nameFor, viewCopy, widenCjk } from './view';
 import { playOrder, withExpansion } from './unfold';
 import { fromPage, measureBoxes, mergePage, toPage, type MeasureBox } from './anchor';
 import { PRINT_OPTIONS, printHead, svgAspect } from './print';
+import { capBreaks, capLines, withForcedBreaks, withLineBreaks } from './lines';
 import type { AnnotItem } from '../types';
 import xml from './__fixtures__/test.musicxml?raw';
 
@@ -303,12 +304,25 @@ describe('note names and view copies', () => {
     expect(viewCopy(doc, { showHidden: false, lyrics: false })).not.toContain('<verse');
   });
 
-  it('cuts lines of a fixed number of measures', () => {
-    const doc = new MeiDoc(mei);
-    const text = viewCopy(doc, { showHidden: false, lyrics: true, measuresPerLine: 4 });
-    v.load({ mei: text, options: { ...PAGE, breaks: 'encoded', adjustPageHeight: true }, transpose: '', withPitches: false, returnMei: false });
+  it('breaks lines where the music fits, at most a few measures a line', () => {
+    const text = widenCjk(viewCopy(new MeiDoc(mei), { showHidden: false, lyrics: true }));
+    const opts = { ...PAGE, breaks: 'encoded' as const, adjustPageHeight: true, pageMarginLeft: 30, pageMarginRight: 30 };
+    // Wide lines: every measure fits on one, so a line starts every 4.
+    const wide = { ...opts, pageWidth: 20000 };
+    expect(v.lineRuns({ mei: text, options: wide, transpose: '' })).toEqual([8]);
+    expect(capBreaks([8], 4)).toEqual([4]);
+    const lines = v.lineRuns({ mei: withForcedBreaks(text, [4]), options: wide, transpose: '', forced: true });
+    expect(lines).toEqual([4, 4]);
+    // Narrow lines: fewer measures each, none lost.
+    const narrow = v.lineRuns({ mei: text, options: { ...opts, pageWidth: 900 }, transpose: '' });
+    expect(narrow.length).toBeGreaterThan(2);
+    expect(narrow.reduce((a, b) => a + b, 0)).toBe(8);
+    // Each line its own page, laid out as written.
+    const broken = withLineBreaks(text, capLines(lines, 4));
+    expect(broken.match(/<pb\/>/g)).toHaveLength(1);
+    const r = v.load({ mei: broken, options: opts, transpose: '', withPitches: false, returnMei: false });
+    expect(r.pages).toBe(2);
     expect(v.timing().map.length).toBeGreaterThan(0);
-    expect((text.match(/<pb\b/g) ?? []).length).toBe(1);
   });
 });
 
