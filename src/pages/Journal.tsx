@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { EASE, reduced } from '../lib/motion';
+import { Link, useNavigate } from 'react-router';
+import { openScore } from '../lib/openScore';
 import { IconBack, IconForward } from '../components/Icons';
 import { useScores, useSessions } from '../hooks/useLibrary';
 import { dayKey, minutes, monthDay, zhWeekday } from '../lib/format';
@@ -17,6 +19,7 @@ export function Journal() {
   }, []);
   const sessions = useSessions(since);
   const scores = useScores();
+  const navigate = useNavigate();
 
   const days = useMemo(() => {
     const byDay = new Map<string, Session[]>();
@@ -72,7 +75,7 @@ export function Journal() {
             </div>
             <div className="day__songs">
               {d.songs.map(({ id, sec, practice }) => (
-                <Link key={id} to={`/score/${id}`} className="day__song">
+                <Link key={id} to={`/score/${id}`} className="day__song" onClick={(e) => openScore(e, id, navigate)}>
                   <span className="day__song-row">
                     <span className="ellipsis">{titles.get(id) ?? '（已刪除的琴譜）'}</span>
                     {/* One piece that day: its minutes are the day's, already in the corner. */}
@@ -113,6 +116,15 @@ function practiceParts(logs: PracticeLog[] | undefined): string[] | null {
 /** One month at a glance: the more minutes in a day, the fuller its dot. Tap a day to jump to it. */
 function MonthCalendar({ days }: { days: { k: string; total: number }[] }) {
   const [offset, setOffset] = useState(0);
+  // A later month comes in from the right, an earlier one from the left.
+  const grid = useRef<HTMLDivElement>(null);
+  const shownOffset = useRef(offset);
+  useLayoutEffect(() => {
+    const dir = Math.sign(offset - shownOffset.current);
+    shownOffset.current = offset;
+    if (!dir || !grid.current) return;
+    grid.current.animate(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: `translateX(${dir * 60}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: EASE });
+  }, [offset]);
   const now = new Date();
   const first = new Date(now.getFullYear(), now.getMonth() + offset, 1);
   const byKey = new Map(days.map((d) => [d.k, d.total]));
@@ -147,12 +159,14 @@ function MonthCalendar({ days }: { days: { k: string; total: number }[] }) {
           <IconForward size={18} />
         </button>
       </div>
-      <div className="cal__grid" role="grid">
+      <div className="cal__grid" aria-hidden="true">
         {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
-          <span key={w} className="cal__w" aria-hidden="true">
+          <span key={w} className="cal__w">
             {w}
           </span>
         ))}
+      </div>
+      <div className="cal__grid cal__days" role="grid" ref={grid}>
         {cells.map((d, i) => {
           if (!d) return <span key={`x${i}`} />;
           const k = dayKey(new Date(first.getFullYear(), first.getMonth(), d).getTime());

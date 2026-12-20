@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useSearchParams } from 'react-router';
 import { useCategories, useProgressMap, useScores } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
@@ -8,6 +8,7 @@ import { CategoryCover } from './CategoryCover';
 import { CategorySheet } from './CategorySheet';
 import { IconHome, IconJournal, IconLibrary, IconMetronome, IconSettings } from './Icons';
 import { useImport } from './ImportSheet';
+import { navInProgress, reduced } from '../lib/motion';
 
 const TABS = [
   { to: '/', label: '首頁', icon: IconHome, end: true },
@@ -17,10 +18,24 @@ const TABS = [
   { to: '/settings', label: '設定', icon: IconSettings },
 ];
 
+const isTab = (path: string) => TABS.some((t) => t.to === path);
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { layout, landscape } = useLayout();
   const { openImport } = useImport();
   const [dragging, setDragging] = useState(false);
+
+  // Changing tab: the new one fades in, rising a few pixels. Not sideways: the tabs sit
+  // side by side, and a slide would suggest they can be swiped.
+  const loc = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const lastPath = useRef(loc.pathname);
+  useLayoutEffect(() => {
+    const was = lastPath.current;
+    lastPath.current = loc.pathname;
+    if (was === loc.pathname || navInProgress() || !isTab(was) || !isTab(loc.pathname)) return;
+    mainRef.current?.animate(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, translate: '0 7px' }, { opacity: 1, translate: '0 0' }], { duration: 180, easing: 'ease-out' });
+  }, [loc.pathname]);
 
   // Drop PDFs or images anywhere to import them (computer and iPad).
   useEffect(() => {
@@ -63,7 +78,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className={`shell shell--${layout}${landscape ? ' is-landscape' : ''}`}>
       {layout === 'wide' && <Sidebar />}
       {layout === 'tablet' && <TopTabs />}
-      <main className="shell__main">{children}</main>
+      <main ref={mainRef} className="shell__main">
+        {children}
+      </main>
       {layout === 'phone' && <TabBar />}
       {dragging && (
         <div className="drop-hint">

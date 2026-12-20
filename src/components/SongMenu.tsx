@@ -33,9 +33,13 @@ export function useHold(onHold: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<[number, number]>([0, 0]);
   const held = useRef(false);
+  /** While the finger holds, the row slowly darkens, so a hold is seen to register. */
+  const charging = useRef<HTMLElement | null>(null);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
+    charging.current?.removeAttribute('data-charging');
+    charging.current = null;
   };
   const lift = () => {
     clear();
@@ -49,7 +53,10 @@ export function useHold(onHold: () => void) {
       if (e.pointerType === 'mouse') return; // the mouse has the right button
       start.current = [e.clientX, e.clientY];
       clear();
+      charging.current = e.currentTarget as HTMLElement;
+      charging.current.setAttribute('data-charging', '');
       timer.current = setTimeout(() => {
+        clear();
         held.current = true;
         fingerDown = true;
         onHold();

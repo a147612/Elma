@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
-import { Link } from 'react-router';
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import { EASE, reduced } from '../lib/motion';
+import { Link, useNavigate } from 'react-router';
 import { ScoreThumb } from '../components/ScoreThumb';
 import { openSongMenu, useHold } from '../components/SongMenu';
 import { IconPlay, IconPlus } from '../components/Icons';
@@ -9,14 +10,60 @@ import { useLayout } from '../hooks/useLayout';
 import { dayAndTime, dayKey, homeDate, minutes, relative, zhWeekday } from '../lib/format';
 import { keyLabel } from '../lib/music';
 import type { Progress, Score, Session } from '../lib/types';
+import { openScore } from '../lib/openScore';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Only once each time the app opens: coming back to this tab does not replay it. */
+let drawnIn = false;
+
+/** The progress line grows to where practice stopped, and the week's dots light up left to right. */
+function useDrawIn(ready: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!ready || drawnIn) return;
+    drawnIn = true;
+    const root = ref.current;
+    if (!root || reduced()) return;
+    root.querySelectorAll<HTMLElement>('.hero__bar > div').forEach((bar) =>
+      bar.animate([{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 700, delay: 120, easing: EASE, fill: 'backwards' }),
+    );
+    root.querySelectorAll<HTMLElement>('.week__dot').forEach((d, n) =>
+      d.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: 250 + n * 70, fill: 'backwards', easing: EASE }),
+    );
+  }, [ready]);
+  return ref;
+}
+
+/** A few stars in the night-sky card (dark theme), each with its own slow breath. */
+const STARS: [number, number][] = [
+  [12, 18],
+  [28, 40],
+  [47, 12],
+  [63, 30],
+  [78, 10],
+  [90, 46],
+  [38, 64],
+  [70, 58],
+  [20, 74],
+  [55, 44],
+];
+function Stars() {
+  return (
+    <span className="hero__stars" aria-hidden="true">
+      {STARS.map(([l, t], n) => (
+        <i key={n} style={{ left: `${l}%`, top: `${t}%`, ['--d' as string]: `${3.5 + (n % 4) * 1.3}s`, ['--o' as string]: `${-n * 0.9}s` }} />
+      ))}
+    </span>
+  );
+}
 
 export function Home() {
   const scores = useScores();
   const progress = useProgressMap();
   const { layout } = useLayout();
   const { openImport } = useImport();
+  const navigate = useNavigate();
   const since = useMemo(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -33,12 +80,13 @@ export function Home() {
       .map((p) => ({ score: byId.get(p.id)!, p }));
   }, [scores, progress]);
 
+  const drawRef = useDrawIn(!!scores && !!progress && !!sessions);
   if (!scores || !progress) return null;
   const cur = recent[0];
   const recentCount = layout === 'phone' ? 3 : 6;
 
   return (
-    <div className="page">
+    <div className="page" ref={drawRef}>
       <header className="home-head">
         <p className="date">{homeDate()}</p>
         <h1>エルマ</h1>
@@ -50,7 +98,8 @@ export function Home() {
           {cur ? (() => {
             const pos = placeOf(cur.score, cur.p);
             return (
-            <Link to={`/score/${cur.score.id}`} className="hero hero--link" aria-label={`繼續練習 ${cur.score.title}，從第 ${pos.at} ${pos.unit}`}>
+            <Link to={`/score/${cur.score.id}`} className="hero hero--link" aria-label={`繼續練習 ${cur.score.title}，從第 ${pos.at} ${pos.unit}`} onClick={(e) => openScore(e, cur.score.id, navigate)}>
+              <Stars />
               <Rings />
               <div className="hero__top">
                 <span>繼續練習</span>
@@ -75,6 +124,7 @@ export function Home() {
             );
           })() : (
             <section className="hero" aria-label="開始">
+              <Stars />
               <Rings />
               <div className="hero__top">
                 <span>歡迎</span>
@@ -190,8 +240,9 @@ function JournalCard({ sessions, scores, since }: { sessions: Session[]; scores:
 
 function RecentCard({ score, when }: { score: Score; when: string }) {
   const hold = useHold(() => openSongMenu(score.id));
+  const navigate = useNavigate();
   return (
-    <Link to={`/score/${score.id}`} className="recent" {...hold}>
+    <Link to={`/score/${score.id}`} className="recent" {...hold} onClick={(e) => openScore(e, score.id, navigate)}>
       <ScoreThumb score={score} style={{ height: 100, borderRadius: 12 }} />
       <span className="t ellipsis">{score.title}</span>
       <span className="w">{when}</span>

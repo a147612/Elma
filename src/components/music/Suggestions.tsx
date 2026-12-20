@@ -5,6 +5,7 @@ import { BOX_LABEL_SIZE } from '../../lib/annot/tools';
 import { savePageItems } from '../../lib/repo';
 import type { AnnotItem } from '../../lib/types';
 import { toast } from '../Toast';
+import { usePopMotion } from '../usePopMotion';
 
 // エルマ 建議: fingering and key points Claude suggested through the エルマ
 // MCP server. They wait in their own layer, drawn dashed in green, until Luke
@@ -72,8 +73,9 @@ export async function resolveSuggestions(scoreId: string, all: AnnotItem[], ids:
 /** One suggestion, opened by a tap. */
 export function SuggestPop({ item, x, y, onAccept, onDelete, onClose }: { item: AnnotItem; x: number; y: number; onAccept: () => void; onDelete: () => void; onClose: () => void }) {
   const title = item.t === 'finger' ? `建議指法 ${item.text}` : item.t === 'box' ? `建議重點：${item.label ?? ''}` : '建議';
+  const ref = usePopMotion<HTMLDivElement>({ x, y });
   return (
-    <div className="mark-info sugg-pop" role="dialog" aria-label={title} style={{ left: Math.min(Math.max(12, x - 140), window.innerWidth - 292), top: Math.min(y + 14, window.innerHeight - 200) }}>
+    <div ref={ref} className="mark-info sugg-pop" role="dialog" aria-label={title} style={{ left: Math.min(Math.max(12, x - 140), window.innerWidth - 292), top: Math.min(y + 14, window.innerHeight - 200) }}>
       <span className="sugg-pop__who">エルマ 建議</span>
       <strong>{title}</strong>
       {item.why && <p>{item.why}</p>}

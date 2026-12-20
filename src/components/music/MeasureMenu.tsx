@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { IconMic, IconPlay } from '../Icons';
+import { usePopMotion } from '../usePopMotion';
 
 // Hold a measure (or right click it): a small bubble above the finger to play
 // or follow from there. Playback starts from the button, a real tap, because
@@ -26,7 +27,8 @@ const W = 264;
 const GAP = 26;
 
 export function MeasureMenu({ num, x, y, passes, pass, onPass, onPlay, onFollow, onClose, justOpened }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
+  // Grows out of the finger, where the tail points.
+  const ref = usePopMotion<HTMLDivElement>({ x, y });
   const [below, setBelow] = useState(false);
   const left = Math.round(Math.min(Math.max(12, x - W / 2), window.innerWidth - W - 12));
   // Above the finger, so the hand does not cover it; below when there is no room.

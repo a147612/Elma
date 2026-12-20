@@ -1,4 +1,5 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { EASE, exitGhost, reduced } from '../lib/motion';
 
 let message: { text: string; id: number } | null = null;
 const subs = new Set<() => void>();
@@ -25,9 +26,22 @@ export function ToastHost() {
     return () => clearTimeout(t);
   }, [m]);
   if (!m) return null;
+  return <ToastItem key={m.id} text={m.text} />;
+}
+
+/** Rises in, and sinks out when its time is up (or a new one takes its place). */
+function ToastItem({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (reduced()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    else el.animate([{ opacity: 0, translate: '0 14px' }, { opacity: 1, translate: '0 0' }], { duration: 220, easing: EASE });
+    return () => exitGhost(el, reduced() ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 10px' }], { duration: 180, easing: 'ease-in' });
+  }, []);
   return (
-    <div className="toast" role="status" key={m.id}>
-      {m.text}
+    <div ref={ref} className="toast" role="status">
+      {text}
     </div>
   );
 }
