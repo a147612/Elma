@@ -62,7 +62,7 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - lyric {id, verse, text}: one syllable under a note/chord ("" removes it)
 - lyrics_from {id, verse, text}: paste a phrase from this note on, one syllable per note (kana split per mora, Latin words kept whole, "-" splits words). Instead of id, {measure, staff?: 1|2} starts at the first sung note of that measure (RH by default). Text with "/" is split only at "/": one piece per note, so a note can carry two kana ("あ/な/どう/し") and an empty piece leaves a note without words ("/ /あ")
 - hide / show {id}: hide a note (kept in the file, not shown or played) or show it again
-- mark {id, kind: "dynam"|"hairpin"|"dir"|"tempo"|"fermata"|"pedal", text?, form?: "cres"|"dim", bpm?, dir?: "down"|"up"}: add a mark at a note
+- mark {id, kind: "dynam"|"hairpin"|"dir"|"tempo"|"fermata"|"pedal"|"reh", text?, form?: "cres"|"dim", bpm?, dir?: "down"|"up"}: add a mark at a note (reh = boxed rehearsal letter like "A", put it on the first note or rest of the measure)
 - text {id, text}: change the words of a chord name, dynamic, direction or tempo mark
 - repeat {measure, side: "start"|"end", on}: repeat barline
 - jump {measure, kind: "segno"|"coda"|"tocoda"|"ds"|"dc"|"fine", on}: D.S./Coda marks (segno, coda at the start of the measure; To Coda, D.S., D.C., Fine at its end)
@@ -216,8 +216,12 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
         case 'pedal':
           c = { kind: 'pedal', dir: o.dir === 'up' ? 'up' : 'down' };
           break;
+        case 'reh':
+          if (!o.text) throw new Error('mark reh: text like A, B, 1');
+          c = { kind: 'reh', text: o.text };
+          break;
         default:
-          throw new Error('mark: kind must be dynam, hairpin, dir, tempo, fermata or pedal');
+          throw new Error('mark: kind must be dynam, hairpin, dir, tempo, fermata, pedal or reh');
       }
       const r = addControl(doc, id, c);
       return `added ${o.kind} (${r.select})`;

@@ -15,7 +15,8 @@ export type ControlKind =
   | { kind: 'dir'; text: string }
   | { kind: 'tempo'; text: string; bpm?: number | null }
   | { kind: 'fermata' }
-  | { kind: 'pedal'; dir: 'down' | 'up' };
+  | { kind: 'pedal'; dir: 'down' | 'up' }
+  | { kind: 'reh'; text: string };
 
 /** MIDI-like loudness that playback uses for each dynamic mark. */
 export const DYNAMIC_VELOCITY: Record<string, number> = {
@@ -346,6 +347,7 @@ export function addControl(doc: MeiDoc, id: string, c: ControlKind): EditResult 
     tempo: `加 ${c.kind === 'tempo' ? c.text : ''}`,
     fermata: '加延長記號',
     pedal: c.kind === 'pedal' && c.dir === 'up' ? '放開踏板' : '踩下踏板',
+    reh: '加段落記號',
   };
   return new Editor(doc).run(labels[c.kind], [measure], () => {
     const ref = `#${idOf(anchor)}`;
@@ -376,6 +378,14 @@ export function addControl(doc: MeiDoc, id: string, c: ControlKind): EditResult 
       case 'pedal':
         ctl = doc.create('pedal', { staff, startid: ref, dir: c.dir, place: 'below' });
         break;
+      case 'reh': {
+        // A rehearsal letter in a box, the way Verovio imports one from MusicXML.
+        ctl = doc.create('reh', { staff, startid: ref, place: 'above' });
+        const rend = doc.create('rend', { rend: 'box' });
+        rend.textContent = c.text;
+        ctl.appendChild(rend);
+        break;
+      }
     }
     measure.appendChild(ctl);
     return idOf(ctl);
