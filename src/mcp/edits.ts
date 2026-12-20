@@ -23,7 +23,7 @@ import {
   type Dur,
 } from '../lib/music/edit';
 import { idOf, MeiDoc } from '../lib/music/mei';
-import { insertMeasure, rewriteStaff, setClef, setEnding, setKey, setMeter, settleMetcon } from '../lib/music/structure';
+import { insertMeasure, rewriteStaff, setClef, setEnding, setFingering, setKey, setMeter, settleMetcon } from '../lib/music/structure';
 import { jumpOf, type Jump } from '../lib/music/unfold';
 import { findMeasure, parsePitch, pitchName } from './musicText';
 
@@ -71,6 +71,7 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - meter {measure, text: "2/4"}: time signature from this measure on (set it back on the measure after a one-bar change)
 - clef {measure, staff, kind: "G"|"F"}: clef of a staff from this measure on (removes a wrong clef change there)
 - key {measure, text: "1b"|"2#"|"0"}: key signature of both staves from this measure on (removes a wrong key change there, e.g. one staff read without its flat); the notes after it sound in that key
+- fingering {measure, staff: 1|2, text: "4 3 _ 1 2"}: printed fingering for one staff of a measure, one token per note or chord in read_music order (rests left out, tied-over notes counted), "_" for none; replaces the fingering already on that staff there
 - ending {measure: 8 or "8-20", text: "1"|"2"|"1,2"|""}: make these measures one 1./2. ending (bracket) with that number, replacing endings on them; text "" takes the endings off those measures. Play order follows (a repeat end goes in the last measure of the 1. ending)
 - add_measure {measure, side: "after"|"before"}: add an empty measure (whole-bar rests) next to this one, for a measure the recogniser left out; later measures are renumbered. Fill it with rewrite`;
 
@@ -281,6 +282,13 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       const fifths = Number(t[1]) * (t[2] === 'b' || t[2] === '♭' ? -1 : 1);
       const m = doc.el(mid)!;
       return `m${m.getAttribute('n')}: key ${setKey(doc, m, fifths)}`;
+    }
+    case 'fingering': {
+      const mid = measureId(doc, o);
+      const staff = Number(o.staff ?? 0);
+      if (!staff) throw new Error('fingering: needs staff (1 = RH, 2 = LH)');
+      const m = doc.el(mid)!;
+      return `m${m.getAttribute('n')} staff ${staff}: ${setFingering(doc, m, staff, o.text ?? '')} fingers`;
     }
     case 'ending': {
       const ref = String(o.measure ?? '').trim();
