@@ -100,26 +100,32 @@ def frac(s):
     return Fraction(s) if s else Fraction(0)
 
 
+def num(v):
+    """A coordinate from the .omr: whole pixels, or decimals (staff lines
+    Audiveris fitted on a photo)."""
+    return int(round(float(v)))
+
+
 class Sheet:
     def __init__(self, n, root, image):
         self.n = n
         self.image = image
         scale = root.find('scale')
-        self.il = int(scale.find('interline').get('main')) if scale is not None else 20
+        self.il = num(scale.find('interline').get('main')) if scale is not None else 20
         self.systems = []
         for sy in root.find('page').findall('system'):
             stacks = []
             for st in sy.findall('stack'):
-                left, right = int(st.get('left')), int(st.get('right'))
-                slots = [(left + int(sl.get('x-offset')), frac(sl.get('time-offset'))) for sl in st.findall('slot')]
+                left, right = num(st.get('left')), num(st.get('right'))
+                slots = [(left + num(sl.get('x-offset')), frac(sl.get('time-offset'))) for sl in st.findall('slot')]
                 stacks.append({'left': left, 'right': right, 'slots': slots})
             parts = []
             staff_no = {}  # Audiveris staff id → 1-based staff in the part
             for p in sy.findall('part'):
                 staves = []
                 for s in p.findall('staff'):
-                    ys = [int(l.find('point').get('y')) for l in s.find('lines').findall('line')]
-                    staves.append({'top': min(ys), 'bottom': max(ys), 'left': int(s.get('left')), 'right': int(s.get('right'))})
+                    ys = [num(l.find('point').get('y')) for l in s.find('lines').findall('line')]
+                    staves.append({'top': min(ys), 'bottom': max(ys), 'left': num(s.get('left')), 'right': num(s.get('right'))})
                     staff_no[s.get('id')] = len(staves)
                 parts.append(staves)
             # Big symbols to blank out before OCR. Not small ones: Audiveris
@@ -135,7 +141,7 @@ class Sheet:
                     b = it.find('bounds')
                     if b is None:
                         continue
-                    box = tuple(int(b.get(k)) for k in ('x', 'y', 'w', 'h'))
+                    box = tuple(num(b.get(k)) for k in ('x', 'y', 'w', 'h'))
                     if it.tag in ('pedal', 'clef') or (it.tag == 'dynamics' and float(it.get('grade') or 0) >= 0.7):
                         # Sure dynamics only: the doubtful ones ("p") are
                         # often a kana or part of a chord name.
