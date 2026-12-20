@@ -12,13 +12,17 @@ Phone photos of a score go wrong in Audiveris for three reasons:
   black blob, and bright areas lose their thin lines.
 * The page is tilted, curved, or shot at a slant, so the staves far from
   the camera are smaller than the near ones; Audiveris expects one staff
-  size per page and loses the staves that differ.
+  size per page and loses the staves that differ. Near the spine of a book
+  the lines run steeply, and there Audiveris loses whole staves.
+* Around the page: the music stand, a table. Flattened, these turn into a
+  field of black noise that Audiveris reads as music, and can crash on.
 
-prepare() fixes these in order: grey; light flattened (each pixel divided by
-the local paper brightness); the staves found and followed across the page,
-and the page bent so each staff runs straight and level; then each row
-scaled so staff lines are TARGET px apart everywhere, which also undoes the
-slant. Clean scans and vector PDFs are left alone (see needs_help()).
+prepare() fixes these in order: grey; what is not the page whitened; light
+flattened (each pixel divided by the local paper brightness); the staves
+found (at the slope they run at) and followed across the page, and the page
+bent so each staff runs straight and level; then each row scaled so staff
+lines are TARGET px apart everywhere, which also undoes the slant. Clean
+scans and vector PDFs are left alone (see needs_help()).
 
   photo.py <in.pdf|image...> <out-dir>   writes page-NN.png, prints a summary
 """
@@ -73,6 +77,37 @@ def spacing(ink, columns=160):
 def binarize(grey):
     """Ink mask (1 = ink) of a flattened page."""
     return (grey < 150).astype(np.uint8)
+
+
+# ---- off-page areas --------------------------------------------------------------------
+
+def clear_background(grey):
+    """Whiten what is not the page: the music stand, a table, the dark gap
+    at a book's spine. These are far darker than the paper and reach the
+    edge of the photo; flattened, they become a field of black noise that
+    Audiveris reads as music (and that once made it crash on a page).
+    Returns (page, share of the photo cleared)."""
+    h, w = grey.shape
+    k = 8
+    s = cv2.resize(grey, (max(1, w // k), max(1, h // k)), interpolation=cv2.INTER_AREA)
+    paper = cv2.dilate(s, np.ones((5, 5), np.uint8))  # the ink gone, the paper left
+    ref = float(np.percentile(paper, 75))
+    dark = (paper < ref * 0.5).astype(np.uint8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    sh, sw = s.shape
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        at_edge = x == 0 or y == 0 or x + bw >= sw or y + bh >= sh
+        keep[i] = at_edge and area >= 0.005 * sh * sw
+    mask = keep[lab].astype(np.uint8)
+    if not mask.any():
+        return grey, 0.0
+    mask = cv2.dilate(mask, np.ones((5, 5), np.uint8))  # and the soft edge around it
+    off = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+    out = grey.copy()
+    out[off] = 255
+    return out, round(float(off.mean()), 3)
 
 
 # ---- light ------------------------------------------------------------------------------
@@ -131,15 +166,20 @@ def _comb(profile, il):
     return score
 
 
-def find_staves(profile, interline):
-    """Five-line staves in a row profile, as (middle line y, spacing). The
-    spacing is searched around `interline`: in a photo the staves far from
-    the camera are smaller."""
-    cands = np.arange(interline * 0.8, interline * 1.25 + 0.01, 0.5)
-    scores = np.stack([_comb(profile, il) for il in cands])
-    best_il = cands[np.argmax(scores, axis=0)]
-    score = scores.max(axis=0)
-    n = len(profile)
+# Slopes (rows per column) a staff is looked for at, inside one strip: a
+# tilted photo, and most of all the curl of a book page near its spine,
+# make staff lines run steeply there. Read flat, such a staff smears into
+# a blur and is missed, and the page is then left bent exactly where it
+# bends most.
+SLOPES = np.round(np.arange(-0.35, 0.351, 0.05), 2)
+
+
+def find_staves(score, best_il, best_s):
+    """Five-line staves from the best comb score of each row (and the
+    spacing and slope it was best at), as (middle line y, spacing, slope).
+    The spacing is searched around the page's: in a photo the staves far
+    from the camera are smaller."""
+    n = len(score)
     staves = []
     order = np.argsort(-score)
     taken = np.zeros(n, bool)
@@ -150,71 +190,116 @@ def find_staves(profile, interline):
         r = int(best_il[y] * 4.5)
         if taken[max(0, y - r):y + r].any():
             continue
-        staves.append((int(y), float(best_il[y])))
+        staves.append((int(y), float(best_il[y]), float(best_s[y])))
         taken[y] = True
     return sorted(staves)
+
+
+def strip_staves(grey, interline, xs):
+    """The staves in each strip xs[i]..xs[i+1], read at every slope in
+    SLOPES: the page is sheared so lines of that slope lie level, the long
+    level strokes kept (line_mask), and each strip's row profile combed.
+    Rows are given at the strip's middle column."""
+    h, w = grey.shape
+    il = interline
+    ink = (grey < 200).astype(np.uint8)  # staff lines can be faint: a lighter cut than for ink
+    pad = int(np.ceil(np.abs(SLOPES).max() * w / 2)) + 2
+    cands = np.arange(il * 0.8, il * 1.25 + 0.01, 0.5)
+    n = len(xs) - 1
+    score = np.full((n, h), -np.inf, np.float32)
+    best_il = np.zeros((n, h), np.float32)
+    best_s = np.zeros((n, h), np.float32)
+    for sl in SLOPES:
+        # sheared[y + pad, x] = ink[y + sl * (x - w/2), x]
+        m = np.float32([[1, 0, 0], [sl, 1, -pad - sl * w / 2]])
+        sheared = cv2.warpAffine(ink, m, (w, h + 2 * pad), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP,
+                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        lines = line_mask(sheared, il).astype(np.float32)
+        for i in range(n):
+            profile = lines[:, xs[i]:xs[i + 1]].mean(axis=1)
+            # Row y of the page at the strip's middle is row y + off here.
+            off = pad - int(round(sl * ((xs[i] + xs[i + 1]) / 2 - w / 2)))
+            combs = np.stack([_comb(profile, c)[off:off + h] for c in cands])
+            k = np.argmax(combs, axis=0)
+            top = combs[k, np.arange(h)]
+            better = top > score[i]
+            score[i][better] = top[better]
+            best_il[i][better] = cands[k][better]
+            best_s[i][better] = sl
+    return [find_staves(score[i], best_il[i], best_s[i]) for i in range(n)]
+
+
+def _end_slope(c, w, end):
+    """Slope (in t units) of a staff past the end of its chain: from the
+    slopes measured at its last few strips."""
+    part = c[-3:] if end else c[:3]
+    return float(np.median([s for _, _, _, s in part])) * w / 2
 
 
 def straighten(grey, interline):
     """Bend the page so every staff is straight and level.
 
     The page is cut into narrow vertical strips and the five-line staves are
-    found in each. Staves are followed from strip to strip, and each staff's
-    path across the page is smoothed into a gentle curve: tilt, perspective
-    and the curl of a book page all show up in these curves. Each staff is
-    then moved to its height in the middle of the page (in between staves
-    the move is interpolated) and the page is resampled.
+    found in each, at the slope they run at there. Staves are followed from
+    strip to strip, and each staff's path across the page becomes a curve:
+    tilt, perspective and the curl of a book page all show up in these
+    curves. Each staff is then moved to its height in the middle of the page
+    (in between staves the move is interpolated) and the page is resampled.
     Returns (page, info); the page is unchanged when too few staves can be
     followed."""
     h, w = grey.shape
     il = interline
-    # Staff lines can be faint (thin and blurred): a lighter cut than for ink.
-    lines = line_mask((grey < 200).astype(np.uint8), il).astype(np.float32)
     n = 24
     xs = np.linspace(w * 0.02, w * 0.98, n + 1).astype(int)
     centres = np.array([(xs[i] + xs[i + 1]) / 2 for i in range(n)], np.float32)
-    found = [find_staves(lines[:, xs[i]:xs[i + 1]].mean(axis=1), il) for i in range(n)]
-    # Follow staves across strips: a staff moves little from one strip to
-    # the next; allow a few strips without it (text, chords, the brace).
+    found = strip_staves(grey, il, xs)
+    # Follow staves across strips: a staff goes on along its slope from one
+    # strip to the next; allow a few strips without it (text, chords, the
+    # brace).
     chains = []
     for i in range(n):
-        for y, sil in found[i]:
-            best = None
+        for y, sil, sl in found[i]:
+            best, miss = None, None
             for c in chains:
-                last_i, last_y, _ = c[-1]
-                if last_i < i and i - last_i <= 4 and abs(last_y - y) < sil * 0.6 * (i - last_i):
-                    if best is None or abs(last_y - y) < abs(best[-1][1] - y):
-                        best = c
-            if best is not None and best[-1][0] < i:
-                best.append((i, y, sil))
+                last_i, last_y, _, last_s = c[-1]
+                if last_i < i and i - last_i <= 4:
+                    d = abs(last_y + (last_s + sl) / 2 * (centres[i] - centres[last_i]) - y)
+                    if d < sil * 0.6 * (i - last_i) and (miss is None or d < miss):
+                        best, miss = c, d
+            if best is not None:
+                best.append((i, y, sil, sl))
             else:
-                chains.append([(i, y, sil)])
+                chains.append([(i, y, sil, sl)])
     chains = [c for c in chains if len(c) >= n * 0.4]
     if len(chains) < 2:
         return grey, None
     t = (centres - w / 2) / (w / 2)
     curves, spacings = [], []
     for c in sorted(chains, key=len, reverse=True):
-        ii = np.array([i for i, _, _ in c])
+        ii = np.array([i for i, _, _, _ in c])
         ti = t[ii]
-        yi = np.array([y for _, y, _ in c], np.float32)
+        yi = np.array([y for _, y, _, _ in c], np.float32)
+        if len(yi) >= 3:  # one stray strip (a beam taken for a line) must not bend the staff
+            yi = np.array([np.median(yi[max(0, k - 1):k + 2]) for k in range(len(yi))], np.float32)
+        # A gentle curve where one fits; a page that curls hard near its
+        # spine bends more sharply than a cubic can follow: then the staff's
+        # own path, strip by strip.
         deg = 3 if len(c) >= 10 else 1
         coef = np.polyfit(ti, yi, deg)
-        resid = np.abs(np.polyval(coef, ti) - yi)
-        if np.median(resid) > il * 0.35:
-            continue
-        # Within the strips where it was seen, the curve; beyond them, a
-        # straight line on from its ends (a cubic would run away).
-        curve = np.polyval(coef, t).astype(np.float32)
+        if np.max(np.abs(np.polyval(coef, ti) - yi)) < il * 0.3:
+            curve = np.polyval(coef, t).astype(np.float32)
+        else:
+            curve = np.interp(t, ti, yi).astype(np.float32)
+        # Beyond the strips where it was seen, straight on at the slope it
+        # had at that end.
         lo, hi = ii.min(), ii.max()
-        slope = np.polyfit(ti, yi, 1)[0]
-        curve[:lo] = curve[lo] + slope * (t[:lo] - t[lo])
-        curve[hi + 1:] = curve[hi] + slope * (t[hi + 1:] - t[hi])
+        curve[:lo] = curve[lo] + _end_slope(c, w, False) * (t[:lo] - t[lo])
+        curve[hi + 1:] = curve[hi] + _end_slope(c, w, True) * (t[hi + 1:] - t[hi])
         # The same staff followed twice (a long gap): keep the longer one.
         if any(np.median(np.abs(curve - o)) < il * 2.5 for o in curves):
             continue
         curves.append(curve)
-        spacings.append(float(np.median([sil for _, _, sil in c])))
+        spacings.append(float(np.median([sil for _, _, sil, _ in c])))
     if len(curves) < 2:
         return grey, None
     order = np.argsort([float(np.median(c)) for c in curves])
@@ -325,6 +410,9 @@ def prepare(img):
     """One page → (clean grey page, info dict)."""
     grey = to_grey(img)
     info = {'size': [int(grey.shape[1]), int(grey.shape[0])]}
+    grey, cleared = clear_background(grey)
+    if cleared:
+        info['cleared'] = cleared
     il, _ = spacing((grey < 128).astype(np.uint8))
     il = il or 15.0
     flat, sharp = flatten(grey, il)
