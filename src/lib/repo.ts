@@ -135,22 +135,16 @@ export async function markOpened(scoreId: string): Promise<Progress> {
   const cur = await db.progress.get(scoreId);
   const next: Progress = cur
     ? { ...cur, lastOpenedAt: now, openCount: (cur.openCount ?? 0) + 1, updatedAt: now, dirty: 1, deleted: 0 }
-    : { id: scoreId, lastPage: 1, lastOpenedAt: now, openCount: 1, updatedAt: now, dirty: 1, deleted: 0 };
+    : { id: scoreId, lastOpenedAt: now, openCount: 1, updatedAt: now, dirty: 1, deleted: 0 };
   await db.progress.put(next);
   changed();
   return next;
 }
 
-export async function savePage(scoreId: string, page: number): Promise<void> {
-  const cur = await db.progress.get(scoreId);
-  if (cur && cur.lastPage === page) return;
-  await updateProgress(scoreId, { lastPage: page });
-}
-
 /** Change per-score reading state, keeping everything else in the record. */
 export async function updateProgress(
   scoreId: string,
-  patch: Partial<Pick<Progress, 'lastPage' | 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'lastMeasure' | 'practice'>>,
+  patch: Partial<Pick<Progress, 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'practice'>>,
 ): Promise<void> {
   const cur = await db.progress.get(scoreId);
   const now = stamp();
@@ -159,7 +153,6 @@ export async function updateProgress(
     id: scoreId,
     lastOpenedAt: cur?.lastOpenedAt ?? now,
     openCount: cur?.openCount ?? 1,
-    lastPage: cur?.lastPage ?? 1,
     ...patch,
     updatedAt: now,
     dirty: 1,

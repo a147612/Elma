@@ -122,7 +122,6 @@ export class Library {
     const now = this.b.now();
     const cur = row && !row.deleted ? fromRow<Progress>(row) : null;
     const next: Progress = {
-      lastPage: 1,
       lastOpenedAt: now,
       openCount: 0,
       ...cur,

@@ -446,17 +446,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, eng.pages, eng.layoutKey]);
 
-  // Restore the last place (measure index) once laid out.
-  const restored = useRef(false);
-  useEffect(() => {
-    if (restored.current || eng.status !== 'ready' || !doc) return;
-    restored.current = true;
-    const idx = progress?.lastMeasure ?? 0;
-    const m = doc.measures()[idx];
-    if (idx > 0 && m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eng.status, doc]);
-
   function reveal(n: number, smooth = false) {
     if (mode === 'lines' || mode === 'scroll') {
       setVisibleLines((v) => new Set([...v, n - 1, n, n + 1, n + 2]));
@@ -524,20 +513,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       at.page = left;
     }
   });
-
-  // Remember where we are (first measure of the page) for next time.
-  useEffect(() => {
-    if (!doc || eng.status !== 'ready' || mode === 'lines' || mode === 'scroll') return;
-    const svg = eng.svg(left);
-    const first = svg && /<g\s+id="([^"]+)"\s+class="measure\b/.exec(svg)?.[1];
-    if (!first) return;
-    const idx = doc.measures().findIndex((m) => idOf(m) === first);
-    const t = setTimeout(() => {
-      if (idx >= 0 && idx !== (progress?.lastMeasure ?? 0)) void updateProgress(score.id, { lastMeasure: idx });
-    }, 800);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [left, eng.status, eng.layoutKey]);
 
   // ---- playback: highlight what sounds and follow it ----
   const playing = pl.status === 'playing' && pl.scoreId === score.id;
@@ -759,13 +734,20 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
 
   const loopNow = () => (loop && eng.schedule ? loopTimes(eng.schedule, numberOf, loop.from, loop.to) : null);
 
-  /** Play from `t`; inside the A–B stretch it goes on round and round. */
+  /** Played through to the end: go back to the first measure, where ▶ starts next. */
+  const backToStart = useRef(() => {});
+  backToStart.current = () => {
+    if (mode === 'lines' || mode === 'scroll') stageRef.current?.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
+    else pager.turnTo(1);
+  };
+
+  /** Play from `t`; inside the A–B stretch it goes on round and round, otherwise to the end and back to measure 1. */
   const playFrom = (t: number) => {
     const lt = loopNow();
     if (lt && t >= lt.from - 1e-3 && t < lt.until) {
       const again = () => void player.play(score.id, lt.from, { until: lt.until, onEnd: again }).catch(() => {});
       player.play(score.id, t, { until: lt.until, onEnd: again }).catch((e: Error) => toast(e.message));
-    } else player.play(score.id, t).catch((e: Error) => toast(e.message));
+    } else player.play(score.id, t, { onEnd: () => backToStart.current() }).catch((e: Error) => toast(e.message));
   };
 
   const togglePlay = () => {
