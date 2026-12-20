@@ -131,6 +131,8 @@ function cueHint(seen = false) {
 
 /** The first measure drawn on an engraved page. */
 const FIRST_MEASURE = /<g\s+id="([^"]+)"\s+class="measure\b/;
+/** After the last note of the piece: let it ring out before going back to measure 1. */
+const END_PAUSE_MS = 700;
 
 const MAJOR_PC = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const MINOR_PC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'B♭', 'B'];
@@ -178,7 +180,20 @@ function markKind(el: Element): string | null {
   return null;
 }
 
-export function MusicViewer({ score, progress, onOriginal }: { score: Score; progress: Progress | undefined; onOriginal?: () => void }) {
+/** Where each view of a score was while it stays open (switching 樂譜｜原譜); not kept after leaving. */
+export type ViewPlace = { page?: number; measure?: string | null };
+
+export function MusicViewer({
+  score,
+  progress,
+  place,
+  onOriginal,
+}: {
+  score: Score;
+  progress: Progress | undefined;
+  place?: ViewPlace;
+  onOriginal?: () => void;
+}) {
   const navigate = useNavigate();
   const { layout, landscape, w: winW } = useLayout();
   const settings = useSettings();
@@ -446,16 +461,21 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, eng.pages, eng.layoutKey]);
 
-  // Restore the last place (measure index) once laid out.
-  const restored = useRef(false);
+  // Back from the original pages of this score: the measure it was on before switching.
+  const returnTo = useRef(place?.measure ?? null);
   useEffect(() => {
-    if (restored.current || eng.status !== 'ready' || !doc) return;
-    restored.current = true;
-    const idx = progress?.lastMeasure ?? 0;
-    const m = doc.measures()[idx];
-    if (idx > 0 && m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n));
+    const id = returnTo.current;
+    if (!id || eng.status !== 'ready' || !doc) return;
+    returnTo.current = null;
+    void eng.pageOfMeasure(id).then((n) => n > 1 && reveal(n));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eng.status, doc]);
+  useEffect(
+    () => () => {
+      if (place && anchor.current) place.measure = anchor.current;
+    },
+    [place],
+  );
 
   function reveal(n: number, smooth = false) {
     if (mode === 'lines' || mode === 'scroll') {
@@ -524,20 +544,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       at.page = left;
     }
   });
-
-  // Remember where we are (first measure of the page) for next time.
-  useEffect(() => {
-    if (!doc || eng.status !== 'ready' || mode === 'lines' || mode === 'scroll') return;
-    const svg = eng.svg(left);
-    const first = svg && /<g\s+id="([^"]+)"\s+class="measure\b/.exec(svg)?.[1];
-    if (!first) return;
-    const idx = doc.measures().findIndex((m) => idOf(m) === first);
-    const t = setTimeout(() => {
-      if (idx >= 0 && idx !== (progress?.lastMeasure ?? 0)) void updateProgress(score.id, { lastMeasure: idx });
-    }, 800);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [left, eng.status, eng.layoutKey]);
 
   // ---- playback: highlight what sounds and follow it ----
   const playing = pl.status === 'playing' && pl.scoreId === score.id;
@@ -759,13 +765,36 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
 
   const loopNow = () => (loop && eng.schedule ? loopTimes(eng.schedule, numberOf, loop.from, loop.to) : null);
 
-  /** Play from `t`; inside the A–B stretch it goes on round and round. */
+  // Played through to the end: once the last chord has rung out and the measure wash has
+  // faded, go back to the first measure, where ▶ starts next. Not if the reader has turned
+  // the page (or scrolled, rotated, pressed ▶, held a measure) in the meantime.
+  const ended = useRef<{ mode: string; left: number; top: number } | null>(null);
+  const endTimer = useRef(0);
+  const playedThrough = useRef(() => {});
+  playedThrough.current = () => {
+    ended.current = { mode, left, top: stageRef.current?.scrollTop ?? 0 };
+    clearTimeout(endTimer.current);
+    endTimer.current = window.setTimeout(() => backToStart.current(), END_PAUSE_MS);
+  };
+  const backToStart = useRef(() => {});
+  backToStart.current = () => {
+    const was = ended.current;
+    ended.current = null;
+    if (!was || was.mode !== mode || player.state.status !== 'idle') return;
+    if (mode === 'lines' || mode === 'scroll') {
+      const el = stageRef.current;
+      if (el && Math.abs(el.scrollTop - was.top) < 4) el.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
+    } else if (left === was.left) pager.turnTo(1);
+  };
+  useEffect(() => () => clearTimeout(endTimer.current), []);
+
+  /** Play from `t`; inside the A–B stretch it goes on round and round, otherwise to the end and back to measure 1. */
   const playFrom = (t: number) => {
     const lt = loopNow();
     if (lt && t >= lt.from - 1e-3 && t < lt.until) {
       const again = () => void player.play(score.id, lt.from, { until: lt.until, onEnd: again }).catch(() => {});
       player.play(score.id, t, { until: lt.until, onEnd: again }).catch((e: Error) => toast(e.message));
-    } else player.play(score.id, t).catch((e: Error) => toast(e.message));
+    } else player.play(score.id, t, { onEnd: () => playedThrough.current() }).catch((e: Error) => toast(e.message));
   };
 
   const togglePlay = () => {
@@ -1354,9 +1383,15 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         <IconMic size={20} />
         跟彈
       </button>
-      <button className={barBtn} aria-label="練習模式" aria-expanded={practiceOpen || (showPanel && tab === 'practice')} onClick={openPractice}>
+      {/* With an A–B stretch set (it is kept between visits), the button says which: ▶ plays that stretch. */}
+      <button
+        className={`${barBtn}${loop ? ' practice-btn--loop' : ''}`}
+        aria-label={loop ? `練習模式，A–B 第 ${loop.from}–${loop.to} 小節` : '練習模式'}
+        aria-expanded={practiceOpen || (showPanel && tab === 'practice')}
+        onClick={openPractice}
+      >
         <IconLoop size={20} />
-        練習
+        {loop ? <span className="garamond practice-btn__range">{loop.from}–{loop.to}</span> : '練習'}
       </button>
       <button className={barBtn} aria-pressed={metroOpen} aria-label="節拍器" onClick={() => setMetroOpen(!metroOpen)}>
         <IconMetronome size={20} />

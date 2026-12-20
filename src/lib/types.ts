@@ -100,13 +100,16 @@ export type OmrJob = {
 
 export type Hands = 'both' | 'right' | 'left';
 
-/** Per-score reading position, its own record so it never clobbers metadata edits. */
+/** Per-score reading state (when it was opened, view choices), its own record so it never clobbers metadata edits. */
 export type Progress = SyncFields & {
   /** Same id as the score. */
-  lastPage: number;
   lastOpenedAt: number;
   openCount: number;
-  /** Later phases: measure-level position for score following. */
+  /**
+   * No longer used: a score always opens at its first page / measure. Records saved
+   * before v0.8.2 still carry the page and measure they were left on.
+   */
+  lastPage?: number | null;
   lastMeasure?: number | null;
   /** Annotation layers switched off for this score. */
   hiddenLayers?: AnnotLayer[];

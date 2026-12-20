@@ -477,7 +477,7 @@ function AccountSheet({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <p className="form-caption">
-          琴譜、分類、閱讀進度和練習紀錄會在每台登入同一帳號的裝置之間同步。手機存的譜，平板打開就看得到。
+          琴譜、分類、每首的設定和練習紀錄會在每台登入同一帳號的裝置之間同步。手機存的譜，平板打開就看得到。
         </p>
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="btn btn--primary" onClick={() => void syncNow()} disabled={sync.state === 'syncing'}>

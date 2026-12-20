@@ -329,8 +329,11 @@ export function usePageTurn({ base, total, step, onTurn, enabled, draggable = tr
     const out: Slot[] = [];
     let prev: number | null = base - step >= 1 ? base - step : null;
     let next: number | null = base + step <= total ? base + step : null;
-    if (target?.dir === -1) prev = target.n;
-    if (target?.dir === 1) next = target.n;
+    // Once a far turn has landed, the page it brought in is this one (until the target is cleared).
+    if (target && target.n !== base) {
+      if (target.dir === -1) prev = target.n;
+      else next = target.n;
+    }
     if (prev !== null) out.push({ n: prev, pos: -1 });
     out.push({ n: base, pos: 0 });
     if (next !== null && enabled) out.push({ n: next, pos: 1 });
