@@ -5,6 +5,7 @@ import { IconClose, IconPlay, IconSettings, IconStop } from '../Icons';
 import { Sheet } from '../Sheet';
 import { BeatDots, HoldButton, MetronomeControls } from './MetronomeControls';
 import { useMetro } from './useMetro';
+import { Roll } from '../Roll';
 
 /** The in-score metronome: a small floating bar over the score. */
 export function MetronomePill({ score, onClose, style }: { score: Score; onClose: () => void; style?: React.CSSProperties }) {
@@ -21,7 +22,7 @@ export function MetronomePill({ score, onClose, style }: { score: Score; onClose
       </HoldButton>
       <button className="metro-pill__tempo" onClick={() => setFull(true)} aria-label="節拍器設定">
         <span className="garamond">
-          {BEAT_NOTE_GLYPH[m.cfg.note]} {m.bpm}
+          {BEAT_NOTE_GLYPH[m.cfg.note]} <Roll value={m.bpm} />
         </span>
         <span>{m.hasTempo ? `${m.pct}%` : '未設定速度'}</span>
       </button>

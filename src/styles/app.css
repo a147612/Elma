@@ -1221,13 +1221,18 @@ a {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: var(--scrim);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: fade 0.18s ease-out;
+}
+/* The dimmed backdrop is its own layer: dragging the sheet down fades it, not the sheet. */
+.sheet-scrim__bg {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
 }
 .sheet {
+  position: relative;
   width: 100%;
   max-height: calc(100dvh - var(--safe-top) - 24px);
   background: var(--bg);
@@ -1235,7 +1240,6 @@ a {
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow);
-  animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @media (min-width: 700px) and (min-height: 520px) {
   .sheet-scrim {
@@ -1496,7 +1500,6 @@ a {
   color: var(--bg);
   font-size: var(--fs-body);
   box-shadow: var(--shadow);
-  animation: rise 0.2s ease-out;
 }
 
 /* ---- import --------------------------------------------------------------------------------- */
@@ -1658,13 +1661,14 @@ a {
   position: relative;
 }
 .viewer__stage {
+  --stage-pad: 6px 12px 12px;
   flex: 1;
   min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 12px 12px;
+  padding: var(--stage-pad);
   gap: 16px;
   user-select: none;
   -webkit-user-select: none;
@@ -2878,12 +2882,6 @@ button.beat-dot {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  animation: pop-in 0.16s ease-out;
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-  }
 }
 .pop--bottom {
   left: 50%;
@@ -2953,7 +2951,6 @@ button.beat-dot {
   flex-direction: column;
   gap: 6px;
   align-items: flex-start;
-  animation: pop-in 0.16s ease-out;
 }
 .mark-info strong {
   font-family: var(--font-serif);
@@ -4374,7 +4371,6 @@ button.beat-dot::after {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  animation: pop-in 0.16s ease-out;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -4431,4 +4427,457 @@ button.beat-dot::after {
 }
 .page-jump__hint {
   margin: 8px 2px 0;
+}
+
+/* ==== 轉場與動畫 (motion proposal, all 22 items) ===================================== */
+
+/* 1–3 換頁: three groups side by side on a strip that follows the finger. */
+.turn {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.turn__track {
+  position: absolute;
+  inset: 0;
+}
+.turn__slot {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: var(--stage-pad);
+}
+
+/* 18 a blank page with empty staves while the notes are laid out or the page opens */
+.skeleton {
+  position: relative;
+  flex: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+.skeleton::after,
+.sheet-page__loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--accent) 9%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: shimmer 1.4s linear 0.3s infinite;
+  pointer-events: none;
+}
+.skeleton__staves {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.skeleton__staves path,
+.sheet-page__loading .skeleton__staves path {
+  fill: none;
+  stroke: var(--staff);
+  stroke-width: 0.6;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.7;
+}
+.skeleton__label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  text-align: center;
+  font-size: var(--fs-small);
+  color: var(--sub);
+}
+.sheet-page__loading .skeleton__staves {
+  position: absolute;
+  inset: 0;
+}
+.sheet-page img {
+  transition: opacity 0.18s ease-out;
+}
+.sheet-page img.is-loading {
+  opacity: 0;
+}
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* 5 面板: a grip on phones says the title bar can be pulled down */
+.sheet__head {
+  position: relative;
+  touch-action: none;
+}
+.sheet__grip {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: var(--r-pill);
+  background: var(--line);
+}
+@media (min-width: 700px) and (min-height: 520px) {
+  .sheet__head {
+    touch-action: auto;
+  }
+  .sheet__grip {
+    display: none;
+  }
+}
+
+/* 9 提示 rises in and sinks out (driven from JS; translate composes with the centring) */
+.toast {
+  translate: 0 0;
+}
+
+/* 10 愛心 */
+.heart-btn {
+  color: var(--ink);
+}
+.heart-btn.is-on {
+  color: var(--warm);
+}
+.heart-btn__icon {
+  display: inline-flex;
+}
+
+/* 11 播放鍵: ▶ and ⏸ are two shapes that turn into each other; a ring fills while the piano loads */
+.play-btn {
+  position: relative;
+  transition: transform 0.09s ease-out;
+}
+.play-btn__glyph {
+  display: grid;
+  width: 16px;
+  height: 18px;
+}
+.play-btn__glyph i {
+  grid-area: 1 / 1;
+  background: currentColor;
+  transition: clip-path 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.play-btn__glyph i:first-child {
+  clip-path: polygon(10% 0, 55% 25%, 55% 75%, 10% 100%);
+}
+.play-btn__glyph i:last-child {
+  clip-path: polygon(55% 25%, 100% 50%, 100% 50%, 55% 75%);
+}
+.play-btn.is-playing .play-btn__glyph i:first-child {
+  clip-path: polygon(8% 0, 38% 0, 38% 100%, 8% 100%);
+}
+.play-btn.is-playing .play-btn__glyph i:last-child {
+  clip-path: polygon(62% 0, 92% 0, 92% 100%, 62% 100%);
+}
+.play-btn__ring {
+  position: absolute;
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+  overflow: visible;
+}
+.play-btn__ring circle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 0.25s linear,
+    opacity 0.26s;
+}
+.play-btn.is-loading .play-btn__ring circle {
+  opacity: 1;
+}
+.play-btn.is-loading .play-btn__glyph {
+  opacity: 0.55;
+}
+
+/* 12 切換鈕: the chosen background slides (placed by lib/segPill) */
+.seg[data-pill],
+.view-switch[data-pill] {
+  position: relative;
+}
+.seg[data-pill]::before,
+.view-switch[data-pill]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--pill-w);
+  height: var(--pill-h);
+  transform: translate(var(--pill-x), var(--pill-y));
+  border-radius: var(--r-s);
+  background: var(--seg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  pointer-events: none;
+}
+.view-switch[data-pill]::before {
+  border-radius: var(--r-pill);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.seg[data-pill='on']::before,
+.view-switch[data-pill='on']::before {
+  transition:
+    transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.seg[data-pill] > button,
+.view-switch[data-pill] > button {
+  position: relative;
+}
+.seg[data-pill] > button[aria-selected='true'],
+.seg[data-pill] > button[aria-pressed='true'],
+.seg[data-pill] > button[aria-checked='true'],
+.view-switch[data-pill] > button[aria-selected='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 13 節拍器: each beat swells as it sounds (scale from JS) */
+.beat-dot {
+  will-change: transform;
+}
+
+/* 14 數字滾動 */
+.roll {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+.roll__now {
+  display: inline-block;
+}
+.roll__old {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+/* 15 長按: the wash comes up while the finger holds (a measure, or a song) */
+.music-page__svg rect.measure-charge {
+  fill: var(--accent);
+  stroke: none;
+  pointer-events: none;
+  fill-opacity: 0;
+  animation: charge-measure 0.5s cubic-bezier(0.5, 0, 1, 1) forwards;
+}
+@keyframes charge-measure {
+  to {
+    fill-opacity: 0.16;
+  }
+}
+.song-row[data-charging],
+.song-card[data-charging],
+.recent[data-charging] {
+  animation: charge-row 0.48s cubic-bezier(0.5, 0, 1, 1) forwards;
+}
+@keyframes charge-row {
+  to {
+    background-color: color-mix(in srgb, var(--accent) 11%, transparent);
+  }
+}
+.song-row[data-charging] {
+  border-radius: var(--r-m);
+}
+
+/* 16 目前小節: the old wash fades out behind the new one */
+.music-page__svg rect.measure-now {
+  animation: wash-in 0.08s ease-out;
+}
+.music-page__svg rect.measure-was {
+  fill: var(--accent);
+  fill-opacity: 0.09;
+  stroke: none;
+  pointer-events: none;
+  animation: wash-out 0.28s ease-out forwards;
+}
+[data-theme='dark'] .music-page__svg rect.measure-was {
+  fill-opacity: 0.14;
+}
+@keyframes wash-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wash-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* 19 日記月曆: months slide inside the card */
+.cal {
+  overflow: hidden;
+}
+.cal__days {
+  margin-top: -4px;
+}
+
+/* 22 夜空: a few stars, each breathing slowly (dark theme only) */
+.hero__stars {
+  display: none;
+}
+[data-theme='dark'] .hero__stars {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hero__stars i {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #f4e7c1;
+  opacity: 0.35;
+  animation: twinkle var(--d, 5s) ease-in-out var(--o, 0s) infinite alternate;
+}
+.hero__stars i:nth-child(3n) {
+  width: 2px;
+  height: 2px;
+}
+@keyframes twinkle {
+  to {
+    opacity: 0.95;
+  }
+}
+
+/* 20 深色／淺色 without View Transitions: colours ease over 0.3 s */
+.theme-fading *,
+.theme-fading *::before,
+.theme-fading *::after {
+  transition:
+    background-color 0.3s,
+    color 0.3s,
+    border-color 0.3s,
+    fill 0.3s,
+    stroke 0.3s !important;
+}
+
+/* 4, 7, 8, 20 between pages (View Transitions) */
+.tabbar {
+  view-transition-name: tabbar;
+}
+.toptabs {
+  view-transition-name: toptabs;
+}
+.sidebar {
+  view-transition-name: sidebar;
+}
+html[data-vt='open'] .vt-paper,
+html[data-vt='close'] .vt-paper {
+  view-transition-name: score-paper;
+}
+::view-transition-group(*) {
+  animation-duration: 0.3s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 0.25s;
+}
+/* opening: the thumbnail grows into the page; the viewer fades in around it */
+html[data-vt='open']::view-transition-group(score-paper) {
+  animation-duration: 0.36s;
+}
+html[data-vt='open']::view-transition-old(root) {
+  animation: vt-out 0.22s ease-out both;
+}
+html[data-vt='open']::view-transition-new(root) {
+  animation: vt-in 0.22s ease-out both;
+}
+html[data-vt='open']::view-transition-new(score-paper),
+html[data-vt='close']::view-transition-old(score-paper) {
+  animation-duration: 0.3s;
+}
+/* going back: the page shrinks into its place in the list */
+html[data-vt='close']::view-transition-old(root) {
+  animation: vt-out 0.28s ease-in both;
+}
+html[data-vt='close']::view-transition-new(root) {
+  animation: vt-in 0.24s ease-out both;
+}
+/* one level in: the new screen slides over from the right, the old one steps back */
+html[data-vt='push']::view-transition-old(root) {
+  animation: vt-step-back 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+html[data-vt='push']::view-transition-new(root) {
+  animation: vt-from-right 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.1);
+}
+html[data-vt='pop']::view-transition-old(root) {
+  z-index: 1;
+  animation: vt-to-right 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.1);
+}
+html[data-vt='pop']::view-transition-new(root) {
+  animation: vt-step-forward 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+html[data-vt='theme']::view-transition-old(*),
+html[data-vt='theme']::view-transition-new(*) {
+  animation-duration: 0.3s;
+}
+html[data-vt='fade']::view-transition-old(*),
+html[data-vt='fade']::view-transition-new(*) {
+  animation-duration: 0.2s;
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes vt-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes vt-step-back {
+  to {
+    transform: translateX(-22%);
+    opacity: 0.5;
+  }
+}
+@keyframes vt-step-forward {
+  from {
+    transform: translateX(-22%);
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero__stars i,
+  .skeleton::after,
+  .sheet-page__loading::after {
+    animation: none;
+  }
+  .music-page__svg rect.measure-charge {
+    animation: none;
+    fill-opacity: 0.12;
+  }
 }

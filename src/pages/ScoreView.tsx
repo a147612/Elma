@@ -12,7 +12,6 @@ import {
   IconDownload,
   IconEdit,
   IconForward,
-  IconHeart,
   IconInfo,
   IconMetronome,
   IconPage,
@@ -42,6 +41,11 @@ import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
 import type { AnnotItem, AnnotLayer, Score } from '../lib/types';
 import { PageButton, PageJumpSheet } from '../components/viewer/PageJump';
+import { PageTrack, usePageTurn } from '../components/viewer/PageTurn';
+import { PaperSkeleton } from '../components/viewer/Skeleton';
+import { Roll } from '../components/Roll';
+import { HeartButton } from '../components/HeartButton';
+import { closeScore } from '../lib/openScore';
 
 const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
@@ -237,22 +241,22 @@ function Viewer({ score }: { score: Score }) {
     return () => clearTimeout(t);
   }, [page, score.id]);
 
-  const go = useCallback(
-    (delta: number) => {
-      setPage((p) => {
-        const base = p ?? 1;
-        const from = mode === 'spread' ? base - ((base - 1) % 2) : base;
-        return Math.min(Math.max(1, from + delta * step), total);
-      });
-    },
-    [mode, step, total],
-  );
+  // Turning pages: the page follows the finger, and taps, keys and pedals slide it.
+  const pager = usePageTurn({
+    base: left,
+    total,
+    step,
+    onTurn: useCallback((n: number) => setPage(n), []),
+    enabled: mode !== 'scroll' && page !== null && !!src,
+    blocked: () => annotating && penRecentlyActive(),
+  });
+  const go = (delta: 1 | -1) => pager.turn(delta);
 
   // Keyboard and Bluetooth page-turner pedals (they send arrow / page keys).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A sheet (page jump, 辨識…) handles its own keys; Escape closes it, not the score.
-      if (editing || exporting || document.querySelector('.sheet-scrim') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (editing || exporting || document.querySelector('.sheet-scrim:not(.is-leaving)') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
       if (annotating && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) annot.redo();
@@ -269,7 +273,7 @@ function Viewer({ score }: { score: Score }) {
         else go(-1);
       } else if (e.key === 'Escape') {
         if (annotating) setAnnotating(false);
-        else navigate(-1);
+        else closeScore(score.id, navigate);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -279,12 +283,15 @@ function Viewer({ score }: { score: Score }) {
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
+    const measure = () => {
       const cs = getComputedStyle(el);
       const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
       setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 ? { w, h } : s));
-    });
+    };
+    // Now, not on the next frame: the page opening out of its thumbnail needs a size to land on.
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [mode, panel]);
@@ -293,7 +300,8 @@ function Viewer({ score }: { score: Score }) {
   useEffect(() => {
     if (src?.kind !== 'pdf' || !stage.w || mode === 'scroll') return;
     const boxW = mode === 'spread' ? (stage.w - 16) / 2 : stage.w;
-    const next = mode === 'spread' ? [left + 2, left + 3] : [cur + 1];
+    // The pages beside this one are drawn already (they slide in with the finger): one more ahead.
+    const next = mode === 'spread' ? [left + 4, left + 5] : [cur + 2];
     return prefetch(src.doc, next, boxW, stage.h);
   }, [src, stage, mode, left, cur]);
 
@@ -302,19 +310,18 @@ function Viewer({ score }: { score: Score }) {
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     swipe.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+    pager.down(e);
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const s = swipe.current;
     swipe.current = null;
+    // The page followed the finger: it has turned (or sprung back) by itself.
+    if (pager.up(e)) return;
     if (!s || mode === 'scroll') return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
     // A palm resting while the pencil writes must not turn the page.
     if (annotating && penRecentlyActive()) return;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      go(dx < 0 ? 1 : -1);
-      return;
-    }
     if (annotating) return;
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - s.t < 500) {
       const rect = stageRef.current!.getBoundingClientRect();
@@ -403,7 +410,7 @@ function Viewer({ score }: { score: Score }) {
     />
   );
 
-  const pager = {
+  const pageNav = {
     cur,
     total,
     prev: () => (mode === 'scroll' ? scrollToPage(cur - 1) : go(-1)),
@@ -427,7 +434,7 @@ function Viewer({ score }: { score: Score }) {
   return (
     <div className={`viewer${layout === 'wide' ? ' viewer--wide' : ''}${chrome ? '' : ' viewer--chromeless'}`}>
       <header className="viewer__head" style={mode === 'scroll' ? { minHeight: 48, paddingTop: 'calc(var(--safe-top) + 2px)' } : undefined}>
-        <button className="icon-btn" aria-label="返回" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/library'))}>
+        <button className="icon-btn" aria-label="返回" onClick={() => closeScore(score.id, navigate)}>
           <IconBack size={22} />
         </button>
         <div className="viewer__title">
@@ -447,9 +454,7 @@ function Viewer({ score }: { score: Score }) {
             onClose={() => setJumpOpen(false)}
           />
         )}
-        <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={toggleFavorite} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
-          <IconHeart filled={score.favorite} size={21} />
-        </button>
+        <HeartButton on={!!score.favorite} onToggle={toggleFavorite} />
         {canSpread && mode !== 'scroll' && (
           <button
             className="icon-btn"
@@ -477,7 +482,9 @@ function Viewer({ score }: { score: Score }) {
           ref={stageRef}
           className={`viewer__stage${mode === 'scroll' ? ' viewer__stage--scroll' : ''}${annotating ? ' viewer__stage--annotating' : ''}`}
           onPointerDown={onPointerDown}
+          onPointerMove={pager.move}
           onPointerUp={onPointerUp}
+          onPointerCancel={pager.cancel}
           onScroll={mode === 'scroll' ? onScroll : undefined}
         >
           {error ? (
@@ -494,24 +501,31 @@ function Viewer({ score }: { score: Score }) {
               </div>
             </div>
           ) : !src || !stage.w || page === null ? (
-            <div className="sub" style={{ fontSize: 14 }}>
-              {score.source === 'pdf' ? '打開琴譜中…' : ''}
-            </div>
+            mode === 'scroll' ? (
+              <div className="sub" style={{ fontSize: 14 }}>
+                {score.source === 'pdf' ? '打開琴譜中…' : ''}
+              </div>
+            ) : (
+              <PaperSkeleton className="vt-paper" w={stage.w} h={stage.h} spread={mode === 'spread'} label={score.source === 'pdf' ? '打開琴譜中…' : undefined} />
+            )
           ) : mode === 'scroll' ? (
             Array.from({ length: total }, (_, i) => i + 1).map((n) => (
               <SheetPage key={n} src={src} n={n} boxW={Math.min(stage.w, 1000)} boxH={stage.h} fitWidth active={visible.has(n)} showNumber overlay={overlay(n)} />
             ))
-          ) : mode === 'spread' ? (
-            <>
-              <SheetPage src={src} n={left} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(left)} />
-              {left + 1 <= total ? (
-                <SheetPage src={src} n={left + 1} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(left + 1)} />
-              ) : (
-                <div style={{ width: (stage.w - 16) / 2 }} />
-              )}
-            </>
           ) : (
-            <SheetPage src={src} n={cur} boxW={stage.w} boxH={stage.h} overlay={overlay(cur)} />
+            <PageTrack
+              pager={pager}
+              render={(n, pos) =>
+                mode === 'spread' ? (
+                  <>
+                    <SheetPage src={src} n={n} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(n)} paperClass={pos === 0 ? 'vt-paper' : undefined} />
+                    {n + 1 <= total ? <SheetPage src={src} n={n + 1} boxW={(stage.w - 16) / 2} boxH={stage.h} overlay={overlay(n + 1)} /> : <div style={{ width: (stage.w - 16) / 2 }} />}
+                  </>
+                ) : (
+                  <SheetPage src={src} n={n} boxW={stage.w} boxH={stage.h} overlay={overlay(n)} paperClass={pos === 0 ? 'vt-paper' : undefined} />
+                )
+              }
+            />
           )}
         </div>
 
@@ -521,7 +535,7 @@ function Viewer({ score }: { score: Score }) {
               <IconBack size={20} />
             </button>
             <span className="pagenum" aria-live="polite">
-              {cur}/{total}
+              <Roll value={cur} text={String(cur)} />/{total}
             </span>
             <button className="viewer__barbtn" aria-label="下一頁" onClick={() => scrollToPage(cur + 1)} disabled={cur >= total}>
               <IconForward size={20} />
@@ -577,7 +591,7 @@ function Viewer({ score }: { score: Score }) {
           onUndo={undoAndShow}
           onRedo={annot.redo}
           onDone={() => setAnnotating(false)}
-          page={pager}
+          page={pageNav}
         />
       )}
 
@@ -593,7 +607,7 @@ function Viewer({ score }: { score: Score }) {
           </button>
           <div className="pageinfo">
             <span aria-live="polite">
-              {mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : cur} / {total}
+              <Roll value={cur} text={mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : String(cur)} /> / {total}
             </span>
             {total > 1 && (
               <input

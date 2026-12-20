@@ -5,7 +5,8 @@ import { IconSearch } from '../components/Icons';
 import { useProgressMap, useScores } from '../hooks/useLibrary';
 import { resetFilters, setFilters, toggleIn, useFilterState } from '../lib/filterStore';
 import { SEARCH_FIELDS, matches, sortScores } from '../lib/search';
-import { SongRow } from './Library';
+import { SongList } from './Library';
+import { navTransition } from '../lib/motion';
 
 /** Phone search and filter screen; tablets and computers filter inside the library. */
 export function Search() {
@@ -16,7 +17,8 @@ export function Search() {
   const found = useMemo(() => sortScores(scores.filter((s) => matches(s, f, progress?.get(s.id))), 'recent', progress ?? new Map()), [scores, f, progress]);
   const count = found.length;
   const typing = f.q.trim().length > 0;
-  const done = () => navigate('/library?view=all');
+  // Back up a level: this screen slides out to the right.
+  const done = () => navTransition('pop', () => navigate('/library?view=all'));
 
   return (
     <div className="page" style={{ paddingBottom: 110 }}>
@@ -34,7 +36,7 @@ export function Search() {
             placeholder="曲名、讀音 haru、作曲者…"
           />
         </label>
-        <button className="link-btn" style={{ fontSize: 15, height: 44 }} onClick={() => navigate(-1)}>
+        <button className="link-btn" style={{ fontSize: 15, height: 44 }} onClick={() => navTransition('pop', () => navigate(-1))}>
           取消
         </button>
       </div>
@@ -60,11 +62,7 @@ export function Search() {
         <section className="search-results" aria-label="搜尋結果">
           {count ? (
             <>
-              <div className="song-list">
-                {found.slice(0, 5).map((s) => (
-                  <SongRow key={s.id} s={s} />
-                ))}
-              </div>
+              <SongList list={found.slice(0, 5)} />
               {count > 5 && (
                 <button className="link-btn" onClick={done}>
                   全部 {count} 首

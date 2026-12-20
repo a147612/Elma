@@ -15,6 +15,7 @@ import { NOTE_NAMES_LABEL, setSettings, useSettings, type FollowInput, type Note
 import { cloudConfigured } from '../lib/sync/supabase';
 import { driveStatus, driveSummary, type DriveStatus } from '../lib/driveBackup';
 import { downloadAll, missingFiles, signIn, signOut, signUp, syncNow, useSyncStatus, type SyncStatus } from '../lib/sync/sync';
+import { fadeTheme } from '../lib/motion';
 
 const THEMES: [ThemePref, string][] = [
   ['light', '淺色 · 米白紙'],
@@ -158,7 +159,7 @@ export function Settings() {
                 aria-checked={s.theme === k}
                 className={`chip${s.theme === k ? ' chip--on' : ''}`}
                 style={{ flex: 1, height: 40, borderRadius: 12, padding: '0 6px', fontSize: 14, background: s.theme === k ? undefined : 'transparent' }}
-                onClick={() => setSettings({ theme: k })}
+                onClick={() => s.theme !== k && fadeTheme(() => setSettings({ theme: k }))}
               >
                 {label}
               </button>

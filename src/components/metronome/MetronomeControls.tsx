@@ -17,6 +17,8 @@ import { metronome } from '../../lib/metronome/engine';
 import type { Score } from '../../lib/types';
 import { Switch } from '../Bits';
 import { IconChevronDown } from '../Icons';
+import { Roll } from '../Roll';
+import { reduced } from '../../lib/motion';
 import { useMetro, type MetroMode } from './useMetro';
 
 type Props = {
@@ -203,10 +205,21 @@ export function BeatDots({ cfg, active, onCycle, small }: { cfg: MetroConfig; ac
   const tick = useTick();
   const current = active && tick ? tick.beat : -1;
   const counting = active && !!tick?.countIn;
+  // Each beat swells and settles as it sounds (the first of the bar more). The tick
+  // comes from the audio clock, so the pulse stays with the click.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active || !tick || tick.sub !== 0 || reduced()) return;
+    const dot = row.current?.children[tick.beat] as HTMLElement | undefined;
+    if (!dot) return;
+    const strong = cfg.accents[tick.beat] === 2;
+    dot.animate([{ transform: `scale(${strong ? 1.55 : 1.3})` }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick?.at]);
   return (
     <div className={`beat-dots${small ? ' beat-dots--small' : ''}`}>
       {!small && <span className={`beat-dots__count${counting ? ' is-on' : ''}`}>預備</span>}
-      <div className="beat-dots__row" role={onCycle ? 'group' : undefined} aria-label={onCycle ? '每一拍的重音，點一下切換' : undefined}>
+      <div ref={row} className="beat-dots__row" role={onCycle ? 'group' : undefined} aria-label={onCycle ? '每一拍的重音，點一下切換' : undefined}>
         {cfg.accents.map((a, i) => {
           const cls = `beat-dot beat-dot--${a === 2 ? 'strong' : a === 0 ? 'mute' : 'beat'}${current === i ? ' is-now' : ''}${counting ? ' is-count' : ''}`;
           return onCycle ? (
@@ -245,7 +258,7 @@ function BpmNumber({ bpm, note, onSet }: { bpm: number; note: BeatNote; onSet: (
   return (
     <button className="metro-bpm" onClick={() => setEditing(true)} aria-label={`速度 ${BEAT_NOTE_GLYPH[note]} = ${bpm}，點一下輸入`}>
       <span className="metro-bpm__note">{BEAT_NOTE_GLYPH[note]}</span>
-      {bpm}
+      <Roll value={bpm} />
     </button>
   );
 }

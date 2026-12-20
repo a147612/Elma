@@ -5,11 +5,13 @@ import { App } from './App';
 import { initTheme } from './lib/settings';
 import { initSync } from './lib/sync/sync';
 import { initOmr } from './lib/omr';
+import { initSegPills } from './lib/segPill';
 import './styles/app.css';
 
 initTheme();
 initSync();
 initOmr();
+initSegPills();
 
 // Offline support: the service worker caches the app and updates itself.
 // Browsers only look for a new version when the page loads, and a Home Screen

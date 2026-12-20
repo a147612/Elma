@@ -1,4 +1,6 @@
-import { HashRouter, Route, Routes } from 'react-router';
+import { useLayoutEffect } from 'react';
+import { HashRouter, Route, Routes, useLocation } from 'react-router';
+import { markRouteCommit } from './lib/motion';
 import { AppShell } from './components/AppShell';
 import { ImportProvider } from './components/ImportSheet';
 import { SongMenuHost } from './components/SongMenu';
@@ -11,9 +13,17 @@ import { ScoreView } from './pages/ScoreView';
 import { Search } from './pages/Search';
 import { Settings } from './pages/Settings';
 
+/** Tells page transitions that React has put the new page on screen. */
+function RouteMark() {
+  const loc = useLocation();
+  useLayoutEffect(() => markRouteCommit(), [loc.key]);
+  return null;
+}
+
 export function App() {
   return (
     <HashRouter>
+      <RouteMark />
       <ImportProvider>
         <Routes>
           <Route path="/score/:id" element={<ScoreView />} />

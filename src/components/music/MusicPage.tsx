@@ -1,5 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { measureBoxes, type MeasureBox } from '../../lib/music/anchor';
+import { reduced } from '../../lib/motion';
+import { StaffSkeleton } from '../viewer/Skeleton';
 
 // One engraved page (or one line, on a phone on its side): Verovio's SVG,
 // plus whatever is drawn on top of it.
@@ -24,6 +26,7 @@ type Props = {
 export const MusicPage = memo(function MusicPage({ n, svg, w, h, selected, className, onBoxes, overlay, label }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState<number | null>(null);
+  const hadSvg = useRef(!!svg);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -31,6 +34,12 @@ export const MusicPage = memo(function MusicPage({ n, svg, w, h, selected, class
     const { boxes, aspect: a } = measureBoxes(el);
     setAspect(a);
     onBoxes?.(n, boxes, a);
+    // The notes arrive on the blank staves: fade them in, the first time only (a
+    // page laid out again for a new key or size just changes).
+    if (!hadSvg.current) {
+      hadSvg.current = true;
+      if (!reduced()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+    }
   }, [svg, n, onBoxes]);
 
   // Selection highlight.
@@ -46,7 +55,11 @@ export const MusicPage = memo(function MusicPage({ n, svg, w, h, selected, class
   return (
     <div className={`music-page${className ? ` ${className}` : ''}`} data-page={n} style={{ width: w, height, minHeight: h ? undefined : 60 }}>
       <div ref={ref} className="music-page__svg" dangerouslySetInnerHTML={svg ? { __html: svg } : undefined} />
-      {!svg && <div className="sheet-page__loading">排版中…</div>}
+      {!svg && (
+        <div className="sheet-page__loading">
+          {h ? <StaffSkeleton systems={h > 520 ? 7 : 6} /> : <span className="sub">排版中…</span>}
+        </div>
+      )}
       {svg && aspect && height && overlay?.({ w, h: height, aspect })}
       {label && <span className="sheet-page__num">{label}</span>}
     </div>

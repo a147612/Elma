@@ -27,6 +27,9 @@ import {
 } from '../lib/search';
 import { SMART, inSmart, isSmartKey, smartCount, type SmartKey } from '../lib/smart';
 import type { Category, Progress, Score } from '../lib/types';
+import { navTransition } from '../lib/motion';
+import { openScore } from '../lib/openScore';
+import { useFlip } from '../hooks/useFlip';
 
 export function Library() {
   const scores = useScores();
@@ -170,10 +173,11 @@ function PlayTag({ s }: { s: Score }) {
 
 export function SongRow({ s }: { s: Score }) {
   const hold = useHold(() => openSongMenu(s.id));
+  const navigate = useNavigate();
   // At this size every first page looks alike: the category's colour on the spine tells them apart.
   const tone = useCategoryTones().get(s.categoryIds[0] ?? '');
   return (
-    <Link to={`/score/${s.id}`} className="song-row" {...hold}>
+    <Link to={`/score/${s.id}`} className="song-row" data-flip={s.id} {...hold} onClick={(e) => openScore(e, s.id, navigate)}>
       <ScoreThumb score={s} className={tone ? 'thumb--tone' : ''} style={tone ? ({ '--tone': tone } as React.CSSProperties) : undefined} />
       <span className="song-row__main">
         <span className="song-row__title ellipsis">
@@ -196,8 +200,9 @@ export function SongRow({ s }: { s: Score }) {
 
 function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
   const hold = useHold(() => openSongMenu(s.id));
+  const navigate = useNavigate();
   return (
-    <Link to={`/score/${s.id}`} className="song-card" {...hold}>
+    <Link to={`/score/${s.id}`} className="song-card" data-flip={s.id} {...hold} onClick={(e) => openScore(e, s.id, navigate)}>
       <ScoreThumb score={s} />
       <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
         <span className="song-card__title ellipsis">{s.title}</span>
@@ -224,6 +229,29 @@ function SongCard({ s, onEdit }: { s: Score; onEdit?: (s: Score) => void }) {
         </button>
       )}
     </Link>
+  );
+}
+
+/** Rows slide to their new places when the order or the filter changes. */
+export function SongList({ list }: { list: Score[] }) {
+  const ref = useFlip<HTMLDivElement>(list.map((s) => s.id).join());
+  return (
+    <div className="song-list" ref={ref}>
+      {list.map((s) => (
+        <SongRow key={s.id} s={s} />
+      ))}
+    </div>
+  );
+}
+
+function SongGrid({ list, onEdit }: { list: Score[]; onEdit: (s: Score) => void }) {
+  const ref = useFlip<HTMLDivElement>(list.map((s) => s.id).join());
+  return (
+    <div className="song-grid" ref={ref}>
+      {list.map((s) => (
+        <SongCard key={s.id} s={s} onEdit={onEdit} />
+      ))}
+    </div>
   );
 }
 
@@ -266,7 +294,7 @@ function PhoneLibrary(p: ViewProps) {
     return (
       <div className="page">
         <div className="page-head" style={{ marginLeft: -12 }}>
-          <button className="icon-btn" aria-label="返回譜庫" onClick={() => navigate('/library')}>
+          <button className="icon-btn" aria-label="返回譜庫" onClick={() => navTransition('pop', () => navigate('/library'))}>
             <IconBack size={22} />
           </button>
           <h1 className="page-title ellipsis" style={{ flex: 1, fontSize: 26 }}>
@@ -287,19 +315,13 @@ function PhoneLibrary(p: ViewProps) {
           </div>
         )}
         <ActiveFilters filters={p.filters} sort={p.sort} count={p.list.length} />
-        {p.list.length ? (
-          <div className="song-list">
-            {p.list.map((s) => (
-              <SongRow key={s.id} s={s} />
-            ))}
-          </div>
-        ) : (
-          <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />
-        )}
+        {p.list.length ? <SongList list={p.list} /> : <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />}
         {editing && <CategorySheet category={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
       </div>
     );
   }
+  // One level in (a category, a smart list, search): it slides in from the right.
+  const push = (next: { cat?: string; smart?: SmartKey }) => navTransition('push', () => p.setScope(next));
 
   return (
     <div className="page">
@@ -310,7 +332,14 @@ function PhoneLibrary(p: ViewProps) {
         </button>
       </div>
 
-      <Link to="/search" className="searchbar">
+      <Link
+        to="/search"
+        className="searchbar"
+        onClick={(e) => {
+          e.preventDefault();
+          navTransition('push', () => navigate('/search'));
+        }}
+      >
         <IconSearch size={18} />
         <span style={{ flex: 1, color: p.filters.q ? 'var(--ink)' : undefined }} className="ellipsis">
           {p.filters.q || '搜尋曲名、作曲者、調性…'}
@@ -331,7 +360,7 @@ function PhoneLibrary(p: ViewProps) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="smart-chips">
             {(['favorite', 'learning', 'want'] as SmartKey[]).map((k) => (
-              <button key={k} className="chip chip--small" onClick={() => p.setScope({ smart: k })}>
+              <button key={k} className="chip chip--small" onClick={() => push({ smart: k })}>
                 {k === 'favorite' && <IconHeart filled size={14} style={{ color: 'var(--warm)' }} />}
                 {SMART[k]} {smartCount(k, p.scores, p.progress)}
               </button>
@@ -339,7 +368,7 @@ function PhoneLibrary(p: ViewProps) {
           </div>
           <div className="cat-grid">
             {p.cats.map((c) => (
-              <button key={c.id} className="cat-tile" onClick={() => p.setScope({ cat: c.id })}>
+              <button key={c.id} className="cat-tile" onClick={() => push({ cat: c.id })}>
                 <CategoryCover category={c} />
                 <span className="cat-tile__meta">
                   <span className="cat-tile__name ellipsis">{c.name}</span>
@@ -359,15 +388,7 @@ function PhoneLibrary(p: ViewProps) {
       ) : (
         <>
           <ActiveFilters filters={p.filters} sort={p.sort} count={p.list.length} />
-          {p.list.length ? (
-            <div className="song-list">
-              {p.list.map((s) => (
-                <SongRow key={s.id} s={s} />
-              ))}
-            </div>
-          ) : (
-            <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />
-          )}
+          {p.list.length ? <SongList list={p.list} /> : <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />}
         </>
       )}
       {editing && <CategorySheet category={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
@@ -470,11 +491,7 @@ function TabletLibrary(p: ViewProps) {
       </div>
       {filtered && <ActiveFilters filters={p.filters} sort={p.sort} count={p.list.length} />}
       {p.list.length ? (
-        <div className="song-grid">
-          {p.list.map((s) => (
-            <SongCard key={s.id} s={s} onEdit={setEditScore} />
-          ))}
-        </div>
+        <SongGrid list={p.list} onEdit={setEditScore} />
       ) : (
         <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />
       )}
@@ -535,11 +552,7 @@ function WideLibrary(p: ViewProps) {
         <ActiveFilters filters={p.filters} sort={p.sort} count={p.list.length} />
 
         {p.list.length ? (
-          <div className="song-grid">
-            {p.list.map((s) => (
-              <SongCard key={s.id} s={s} onEdit={setEditScore} />
-            ))}
-          </div>
+          <SongGrid list={p.list} onEdit={setEditScore} />
         ) : (
           <EmptyList hasScores={p.scores.length > 0} filtered={filtered} />
         )}

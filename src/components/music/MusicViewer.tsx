@@ -11,7 +11,6 @@ import {
   IconEdit,
   IconForward,
   IconClose,
-  IconHeart,
   IconInfo,
   IconLoop,
   IconMetronome,
@@ -19,7 +18,6 @@ import {
   IconPage,
   IconPages,
   IconPen,
-  IconPlay,
   IconSidebar,
 } from '../Icons';
 import { MetronomePill } from '../metronome/MetronomePill';
@@ -61,6 +59,13 @@ import { PageButton, PageJumpSheet } from '../viewer/PageJump';
 import { musicFrom, scoreMeta } from '../../lib/scoreText';
 import { getBlob } from '../../lib/sync/sync';
 import { resolveSuggestions, SuggestLayer, SuggestPop, SuggestSummary } from './Suggestions';
+import { PageTrack, usePageTurn } from '../viewer/PageTurn';
+import { PaperSkeleton } from '../viewer/Skeleton';
+import { HeartButton } from '../HeartButton';
+import { Roll } from '../Roll';
+import { usePopMotion } from '../usePopMotion';
+import { closeScore } from '../../lib/openScore';
+import { reduced } from '../../lib/motion';
 
 const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
@@ -69,24 +74,45 @@ type Mode = 'single' | 'spread' | 'lines' | 'scroll';
 type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
 
 const NO_PREFS: PracticePrefs = {};
-/** A faint wash behind the measure being played or followed, so the eye finds its place again. */
-function markMeasure(id: string | null) {
-  const old = document.querySelector('rect.measure-now');
-  const g = id ? (document.getElementById(id) as unknown as SVGGraphicsElement | null) : null;
-  if (old && old.parentNode === g) return;
-  old?.remove();
-  if (!g || typeof g.getBBox !== 'function') return;
+/** A rect just behind a measure's notes, sized to the measure. */
+function washRect(g: SVGGraphicsElement, cls: string): SVGRectElement | null {
+  if (typeof g.getBBox !== 'function') return null;
   const box = g.getBBox();
-  if (!box.width || !box.height) return;
+  if (!box.width || !box.height) return null;
   const pad = 60; // engraving units: about half a staff space
   const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  r.setAttribute('class', 'measure-now');
+  r.setAttribute('class', cls);
   r.setAttribute('x', String(box.x - pad / 2));
   r.setAttribute('y', String(box.y - pad));
   r.setAttribute('width', String(box.width + pad));
   r.setAttribute('height', String(box.height + pad * 2));
   r.setAttribute('rx', '90');
   g.insertBefore(r, g.firstChild);
+  return r;
+}
+
+/** A faint wash behind the measure being played or followed, so the eye finds its place again.
+ * Moving on, the old one fades out (0.28 s) and leads the eye forward. */
+function markMeasure(id: string | null, trail = true) {
+  const old = document.querySelector('rect.measure-now');
+  const g = id ? (document.getElementById(id) as unknown as SVGGraphicsElement | null) : null;
+  if (old && old.parentNode === g) return;
+  if (old) {
+    if (trail && g && !reduced()) {
+      old.setAttribute('class', 'measure-was');
+      old.addEventListener('animationend', () => old.remove(), { once: true });
+      setTimeout(() => old.remove(), 600);
+    } else old.remove();
+  }
+  if (!g) return;
+  washRect(g, 'measure-now');
+}
+
+/** Holding a measure: its wash comes up over half a second, then the bubble opens. */
+function chargeMeasure(id: string | null) {
+  document.querySelectorAll('rect.measure-charge').forEach((r) => r.remove());
+  const g = id ? (document.getElementById(id) as unknown as SVGGraphicsElement | null) : null;
+  if (g) washRect(g, 'measure-charge');
 }
 
 const HINT_KEY = 'elma.hint.cue';
@@ -175,6 +201,12 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const [omrOpen, setOmrOpen] = useState(false);
   const [metroOpen, setMetroOpen] = useState(false);
   const [pop, setPop] = useState<null | 'tempo' | 'transpose' | 'pen'>(null);
+  /** The button a popover opened from: it grows out of it, and shrinks back into it. */
+  const popFrom = useRef<DOMRect | null>(null);
+  const openPop = (k: 'tempo' | 'transpose' | 'pen', e: React.MouseEvent) => {
+    popFrom.current = e.currentTarget.getBoundingClientRect();
+    setPop(pop === k ? null : k);
+  };
   const [mark, setMark] = useState<{ kind: string; x: number; y: number } | null>(null);
   const [bigLine, setBigLine] = useState(false);
   const [simplifying, setSimplifying] = useState(false);
@@ -284,12 +316,16 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
+    const measure = () => {
       const cs = getComputedStyle(el);
       const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
       setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 ? { w, h } : s));
-    });
+    };
+    // Now, not on the next frame: engraving can start, and the page opening out of
+    // its thumbnail has a size to land on.
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [mode, showPanel]);
@@ -352,14 +388,17 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   useSessionTracker(score.id, page);
   const shown = mode === 'spread' ? [left, left + 1].filter((n) => n <= total) : mode === 'single' ? [page] : [];
   const step = mode === 'spread' ? 2 : 1;
-  const go = useCallback(
-    (delta: number) =>
-      setPage((p) => {
-        const from = mode === 'spread' ? p - ((p - 1) % 2) : p;
-        return Math.min(Math.max(1, from + delta * step), total);
-      }),
-    [mode, step, total],
-  );
+  // Turning pages: the page follows the finger; taps, keys, pedals and playback slide it.
+  const pager = usePageTurn({
+    base: left,
+    total,
+    step,
+    onTurn: setPage,
+    enabled: mode === 'single' || mode === 'spread',
+    draggable: !editing,
+    blocked: () => annotating && penRecentlyActive(),
+  });
+  const go = (delta: 1 | -1) => pager.turn(delta);
   useEffect(() => {
     if (page > total && eng.status === 'ready') setPage(total);
   }, [page, total, eng.status]);
@@ -374,9 +413,10 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   useEffect(() => {
     if (eng.status !== 'ready') return;
     if (mode === 'lines' || mode === 'scroll') eng.ensure([...visibleLines]);
-    else eng.ensure([...shown, ...shown.map((n) => n + step)]);
+    // The pages on either side slide in with the finger: have them ready.
+    else eng.ensure([...shown, ...shown.map((n) => n + step), ...shown.map((n) => n - step), ...pager.slots.flatMap((sl) => [sl.n, sl.n + 1])]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eng.status, eng.layoutKey, eng.pages, page, mode, visibleLines, eng.ensure]);
+  }, [eng.status, eng.layoutKey, eng.pages, page, mode, visibleLines, eng.ensure, pager.slots]);
 
   const onScroll = () => {
     const el = stageRef.current;
@@ -549,13 +589,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
               stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x !== el && x.classList.remove('is-current'));
               el?.classList.add('is-current');
               reveal(n, true);
-            } else {
-              setPage((p) => {
-                const l = mode === 'spread' ? p - ((p - 1) % 2) : p;
-                const inView = mode === 'spread' ? n === l || n === l + 1 : n === p;
-                return inView ? p : n;
-              });
-            }
+            } else pager.turnTo(n);
           });
         }
       }
@@ -608,11 +642,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         const nn = nextM && frac >= 0.5 ? await eng.pageOfMeasure(nextM) : n;
         if (nn > 0 && nn !== n) show = nn;
         if (turnTarget.current !== target) return;
-        setPage((p) => {
-          const l = mode === 'spread' ? p - ((p - 1) % 2) : p;
-          const inView = mode === 'spread' ? show === l || show === l + 1 : show === p;
-          return inView ? p : show;
-        });
+        pager.turnTo(show);
       } else {
         const el = stageRef.current?.querySelector(`[data-page="${show}"]`);
         if (el?.classList.contains('is-current')) return;
@@ -928,19 +958,24 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     press.current = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target as Element };
+    pager.down(e);
     if (!editing && !annotating) {
       // Hold a measure: a bubble to play or follow from there (the flag moves there too).
       const { clientX: x, clientY: y } = e;
       const id = measureAtPoint(x, y, e.target as Element);
       if (longTimer.current) clearTimeout(longTimer.current);
-      if (id)
+      if (id) {
+        // Mice have the right button: no slow wash under a click.
+        if (e.pointerType !== 'mouse') chargeMeasure(id);
         longTimer.current = setTimeout(() => {
           longTimer.current = null;
           press.current = null;
+          chargeMeasure(null);
           holdLift.current = { down: true, at: 0 };
           if (navigator.vibrate) navigator.vibrate(10);
           openCueMenu(id, x, y);
         }, 500);
+      }
     }
   };
   const liftHold = () => {
@@ -957,7 +992,10 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     openCueMenu(id, e.clientX, e.clientY);
   };
   const cancelLong = () => {
-    if (longTimer.current) clearTimeout(longTimer.current);
+    if (longTimer.current) {
+      clearTimeout(longTimer.current);
+      chargeMeasure(null);
+    }
     longTimer.current = null;
   };
   const pickAt = (x: number, y: number, target: Element | null): string | null => {
@@ -983,6 +1021,8 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
     liftHold();
     const s = press.current;
     press.current = null;
+    // The page followed the finger: it has turned (or sprung back) by itself.
+    if (pager.up(e)) return;
     if (!s) return;
     const dx = e.clientX - s.x;
     const dy = e.clientY - s.y;
@@ -992,10 +1032,6 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       return;
     }
     if (annotating && penRecentlyActive()) return;
-    if (mode !== 'lines' && mode !== 'scroll' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      go(dx < 0 ? 1 : -1);
-      return;
-    }
     if (annotating || !tap) return;
     const sg = s.target?.closest?.('[data-sugg]');
     if (sg) {
@@ -1041,7 +1077,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A sheet (資訊, page jump, 辨識…) handles its own keys; Escape closes it, not the score.
-      if (infoOpen || document.querySelector('.sheet-scrim') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      if (infoOpen || document.querySelector('.sheet-scrim:not(.is-leaving)') || (e.target as HTMLElement)?.closest('input,textarea,select')) return;
       if (cueMenu && e.key === 'Escape') {
         setCueMenu(null);
         return;
@@ -1064,7 +1100,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
       } else if (e.key === 'Escape') {
         if (editing) stopEditing();
         else if (annotating) setAnnotating(false);
-        else navigate(-1);
+        else closeScore(score.id, navigate);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1266,35 +1302,47 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         )}
       </div>
     ) : !doc || eng.status === 'idle' || (eng.status === 'loading' && !eng.pages) ? (
-      <div className="sub" style={{ fontSize: 14 }}>
-        排版中…
-      </div>
+      (mode === 'single' || mode === 'spread') && stage.w ? (
+        // A blank page of the right size while the notes are laid out.
+        <PaperSkeleton className="vt-paper" w={stage.w} h={stage.h} spread={mode === 'spread'} aspect={(mode === 'spread' ? (stage.w - 16) / 2 : Math.min(stage.w, stage.h * 0.9)) / Math.max(1, stage.h)} label="排版中…" />
+      ) : (
+        <div className="sub" style={{ fontSize: 14 }}>
+          排版中…
+        </div>
+      )
     ) : null;
 
   const barBtn = 'viewer__barbtn';
+  const loadingSound = pl.status === 'loading' && pl.scoreId === score.id;
+  // ▶ and ⏸ turn into each other; while the piano sound loads, a ring fills around the button.
   const playBtn = (
-    <button className="play-btn" aria-label={playing ? '暫停' : pl.status === 'loading' && pl.scoreId === score.id ? '載入鋼琴音色中' : '播放'} onClick={togglePlay}>
-      {pl.status === 'loading' && pl.scoreId === score.id ? (
-        <span className="play-btn__load">{Math.round(pl.loading * 100)}%</span>
-      ) : playing ? (
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <rect x="6" y="5" width="4" height="14" rx="1" />
-          <rect x="14" y="5" width="4" height="14" rx="1" />
-        </svg>
-      ) : (
-        <IconPlay size={18} />
-      )}
+    <button
+      className={`play-btn${playing ? ' is-playing' : ''}${loadingSound ? ' is-loading' : ''}`}
+      aria-label={playing ? '暫停' : loadingSound ? `載入鋼琴音色中 ${Math.round(pl.loading * 100)}%` : '播放'}
+      onClick={togglePlay}
+    >
+      <span className="play-btn__glyph" aria-hidden="true">
+        <i />
+        <i />
+      </span>
+      <svg className="play-btn__ring" viewBox="0 0 60 60" aria-hidden="true">
+        <circle cx="30" cy="30" r="27" pathLength="100" style={{ strokeDashoffset: loadingSound ? 100 - Math.round(pl.loading * 100) : 100 }} />
+      </svg>
     </button>
   );
   const controls = (
     <>
       {playBtn}
-      <button className={`${barBtn} bar-stat`} aria-label="播放速度" aria-expanded={pop === 'tempo'} onClick={() => setPop(pop === 'tempo' ? null : 'tempo')}>
-        <span className="garamond bar-stat__big">♩ {Math.round((bpm * speed) / 100)}</span>
+      <button className={`${barBtn} bar-stat`} aria-label="播放速度" aria-expanded={pop === 'tempo'} onClick={(e) => openPop('tempo', e)}>
+        <span className="garamond bar-stat__big">
+          ♩ <Roll value={speed} text={String(Math.round((bpm * speed) / 100))} />
+        </span>
         <span>{hands === 'both' ? `速度 ${speed}%` : `${speed}% · ${hands === 'right' ? '右手' : '左手'}`}</span>
       </button>
-      <button className={`${barBtn} bar-stat`} aria-label="移調" aria-expanded={pop === 'transpose'} onClick={() => setPop(pop === 'transpose' ? null : 'transpose')}>
-        <span className="garamond bar-stat__big">{keyNow}</span>
+      <button className={`${barBtn} bar-stat`} aria-label="移調" aria-expanded={pop === 'transpose'} onClick={(e) => openPop('transpose', e)}>
+        <span className="garamond bar-stat__big">
+          <Roll value={transpose} text={keyNow} />
+        </span>
         <span>移調 {transpose === 0 ? '±0' : trLabel}</span>
       </button>
       <button
@@ -1314,7 +1362,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         <IconMetronome size={20} />
         節拍
       </button>
-      <button className={barBtn} aria-label="標註或編輯音符" aria-expanded={pop === 'pen'} onClick={() => setPop(pop === 'pen' ? null : 'pen')}>
+      <button className={barBtn} aria-label="標註或編輯音符" aria-expanded={pop === 'pen'} onClick={(e) => openPop('pen', e)}>
         <IconPen size={20} />
         標註
       </button>
@@ -1324,7 +1372,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   return (
     <div className={`viewer music-viewer music-viewer--${mode} music-viewer--${layout}${layout === 'wide' ? ' viewer--wide' : ''}${chrome || editing || annotating ? '' : ' viewer--chromeless'}`}>
       <header className="viewer__head" style={mode === 'lines' ? { minHeight: 46, paddingTop: 'calc(var(--safe-top) + 2px)' } : undefined}>
-        <button className="icon-btn" aria-label="返回" onClick={() => (history.length > 1 ? navigate(-1) : navigate('/library'))}>
+        <button className="icon-btn" aria-label="返回" onClick={() => closeScore(score.id, navigate)}>
           <IconBack size={22} />
         </button>
         <div className="viewer__title">
@@ -1337,9 +1385,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         </div>
         {(layout === 'wide' || mode === 'lines') && followChip}
         {(layout === 'wide' || mode === 'lines') && chips}
-        <button className="icon-btn" aria-label={score.favorite ? '取消最愛' : '加入最愛'} aria-pressed={!!score.favorite} onClick={() => void updateScore(score.id, { favorite: !score.favorite })} style={{ color: score.favorite ? 'var(--warm)' : undefined }}>
-          <IconHeart filled={score.favorite} size={21} />
-        </button>
+        <HeartButton on={!!score.favorite} onToggle={() => void updateScore(score.id, { favorite: !score.favorite })} />
         {canSpread && mode !== 'lines' && (
           <button className="icon-btn" aria-label={mode === 'spread' ? '改成單頁' : '改成雙頁'} onClick={() => setSettings({ spread: mode === 'spread' ? 'single' : 'auto' })}>
             {mode === 'spread' ? <IconPage size={21} /> : <IconPages size={21} />}
@@ -1372,24 +1418,32 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           onPointerCancel={() => {
             cancelLong();
             liftHold();
+            pager.cancel();
           }}
           onContextMenu={onContextMenu}
           onPointerMove={(e) => {
             const s = press.current;
-            if (s && (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10)) cancelLong();
+            if (pager.move(e) || (s && (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10))) cancelLong();
           }}
           onScroll={mode === 'lines' || mode === 'scroll' ? onScroll : undefined}
         >
           {status ??
             (mode === 'lines' || mode === 'scroll' ? (
               Array.from({ length: total }, (_, i) => i + 1).map((n) => renderPage(n, mode === 'lines' ? linesW : stage.w, undefined, mode === 'lines' ? 'music-page--line' : 'music-page--scroll'))
-            ) : mode === 'spread' ? (
-              <>
-                {renderPage(left, (stage.w - 16) / 2, stage.h)}
-                {left + 1 <= total ? renderPage(left + 1, (stage.w - 16) / 2, stage.h) : <div style={{ width: (stage.w - 16) / 2 }} />}
-              </>
             ) : (
-              renderPage(page, Math.min(stage.w, stage.h * 0.9), stage.h)
+              <PageTrack
+                pager={pager}
+                render={(n, pos) =>
+                  mode === 'spread' ? (
+                    <>
+                      {renderPage(n, (stage.w - 16) / 2, stage.h, pos === 0 ? 'vt-paper' : undefined)}
+                      {n + 1 <= total ? renderPage(n + 1, (stage.w - 16) / 2, stage.h) : <div style={{ width: (stage.w - 16) / 2 }} />}
+                    </>
+                  ) : (
+                    renderPage(n, Math.min(stage.w, stage.h * 0.9), stage.h, pos === 0 ? 'vt-paper' : undefined)
+                  )
+                }
+              />
             ))}
         </div>
 
@@ -1431,30 +1485,11 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
         )}
       </div>
 
-      {pop === 'tempo' && <TempoPop bpm={bpm} speed={speed} onSpeed={setSpeed} hands={hands} onHands={setHands} onClose={() => setPop(null)} />}
-      {pop === 'transpose' && <TransposePop score={score} value={transpose} onChange={setTranspose} onClose={() => setPop(null)} />}
-      {pop === 'pen' && (
-        <div className="pop pop--bottom" role="menu" onPointerDown={(e) => e.stopPropagation()}>
-          <button role="menuitem" className="pop__item" onClick={() => (setPop(null), startAnnotating())}>
-            <IconPen size={18} /> 標註<span className="hint">手寫、螢光筆、指法、文字</span>
-          </button>
-          <button role="menuitem" className="pop__item" onClick={() => (setPop(null), startEditing())}>
-            <IconEdit size={18} /> 編輯音符<span className="hint">修正辨識錯誤、隱藏和音、記號、歌詞</span>
-          </button>
-          <div className="pop__scrim" onClick={() => setPop(null)} />
-        </div>
-      )}
+      {pop === 'tempo' && <TempoPop from={popFrom.current} bpm={bpm} speed={speed} onSpeed={setSpeed} hands={hands} onHands={setHands} onClose={() => setPop(null)} />}
+      {pop === 'transpose' && <TransposePop from={popFrom.current} score={score} value={transpose} onChange={setTranspose} onClose={() => setPop(null)} />}
+      {pop === 'pen' && <PenMenu from={popFrom.current} onAnnotate={() => (setPop(null), startAnnotating())} onEdit={() => (setPop(null), startEditing())} onClose={() => setPop(null)} />}
 
-      {mark && (
-        <div className="mark-info" role="dialog" aria-label={MARK_INFO[mark.kind]?.[0]} style={{ left: Math.min(Math.max(12, mark.x - 140), window.innerWidth - 292), top: Math.min(mark.y + 14, window.innerHeight - 170) }}>
-          <strong>{MARK_INFO[mark.kind]?.[0]}</strong>
-          <p>{MARK_INFO[mark.kind]?.[1]}</p>
-          <button className="btn btn--small" onClick={() => setMark(null)}>
-            知道了
-          </button>
-          <div className="pop__scrim" onClick={() => setMark(null)} />
-        </div>
-      )}
+      {mark && <MarkInfo key={`${mark.x},${mark.y}`} mark={mark} onClose={() => setMark(null)} />}
 
       {cueMenu && (
         <MeasureMenu
@@ -1501,7 +1536,9 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
           {controls}
           {layout !== 'phone' && (
             <>
-              <span className="music-bar__page garamond">{mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : page} / {total}</span>
+              <span className="music-bar__page garamond">
+                <Roll value={left} text={mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : String(page)} /> / {total}
+              </span>
               <button className={barBtn} aria-label={mode === 'spread' ? '下兩頁' : '下一頁'} onClick={() => go(1)} disabled={left + step > total}>
                 <IconForward size={20} />
               </button>
@@ -1607,12 +1644,42 @@ function HandsIcon({ hands }: { hands: Hands }) {
   );
 }
 
-function TempoPop({ bpm, speed, onSpeed, hands, onHands, onClose }: { bpm: number; speed: number; onSpeed: (n: number) => void; hands: Hands; onHands: (h: Hands) => void; onClose: () => void }) {
+function PenMenu({ from, onAnnotate, onEdit, onClose }: { from: DOMRect | null; onAnnotate: () => void; onEdit: () => void; onClose: () => void }) {
+  const ref = usePopMotion<HTMLDivElement>(from);
   return (
-    <div className="pop pop--bottom" role="dialog" aria-label="播放速度與聲部">
+    <div ref={ref} className="pop pop--bottom" role="menu" onPointerDown={(e) => e.stopPropagation()}>
+      <button role="menuitem" className="pop__item" onClick={onAnnotate}>
+        <IconPen size={18} /> 標註<span className="hint">手寫、螢光筆、指法、文字</span>
+      </button>
+      <button role="menuitem" className="pop__item" onClick={onEdit}>
+        <IconEdit size={18} /> 編輯音符<span className="hint">修正辨識錯誤、隱藏和音、記號、歌詞</span>
+      </button>
+      <div className="pop__scrim" onClick={onClose} />
+    </div>
+  );
+}
+
+function MarkInfo({ mark, onClose }: { mark: { kind: string; x: number; y: number }; onClose: () => void }) {
+  const ref = usePopMotion<HTMLDivElement>({ x: mark.x, y: mark.y });
+  return (
+    <div ref={ref} className="mark-info" role="dialog" aria-label={MARK_INFO[mark.kind]?.[0]} style={{ left: Math.min(Math.max(12, mark.x - 140), window.innerWidth - 292), top: Math.min(mark.y + 14, window.innerHeight - 170) }}>
+      <strong>{MARK_INFO[mark.kind]?.[0]}</strong>
+      <p>{MARK_INFO[mark.kind]?.[1]}</p>
+      <button className="btn btn--small" onClick={onClose}>
+        知道了
+      </button>
+      <div className="pop__scrim" onClick={onClose} />
+    </div>
+  );
+}
+
+function TempoPop({ from, bpm, speed, onSpeed, hands, onHands, onClose }: { from: DOMRect | null; bpm: number; speed: number; onSpeed: (n: number) => void; hands: Hands; onHands: (h: Hands) => void; onClose: () => void }) {
+  const ref = usePopMotion<HTMLDivElement>(from);
+  return (
+    <div ref={ref} className="pop pop--bottom" role="dialog" aria-label="播放速度與聲部">
       <div className="pop__row">
         <strong className="garamond" style={{ fontSize: 20 }}>
-          ♩ {Math.round((bpm * speed) / 100)}
+          ♩ <Roll value={speed} text={String(Math.round((bpm * speed) / 100))} />
         </strong>
         <span className="sub">原速 ♩ {bpm} 的 {speed}%</span>
       </div>
@@ -1650,16 +1717,17 @@ function TempoPop({ bpm, speed, onSpeed, hands, onHands, onClose }: { bpm: numbe
   );
 }
 
-function TransposePop({ score, value, onChange, onClose }: { score: Score; value: number; onChange: (n: number) => void; onClose: () => void }) {
+function TransposePop({ from, score, value, onChange, onClose }: { from: DOMRect | null; score: Score; value: number; onChange: (n: number) => void; onClose: () => void }) {
+  const ref = usePopMotion<HTMLDivElement>(from);
   return (
-    <div className="pop pop--bottom" role="dialog" aria-label="移調">
+    <div ref={ref} className="pop pop--bottom" role="dialog" aria-label="移調">
       <div className="pop__row" style={{ justifyContent: 'center', gap: 18 }}>
         <button className="btn" aria-label="降半音" onClick={() => onChange(value - 1)} disabled={value <= -6}>
           −
         </button>
         <div style={{ textAlign: 'center', minWidth: 90 }}>
           <strong className="garamond" style={{ fontSize: 26 }}>
-            {transposedKey(score, value)}
+            <Roll value={value} text={transposedKey(score, value)} />
           </strong>
           <div className="sub" style={{ fontSize: 12 }}>
             {value === 0 ? '原調' : `${value > 0 ? '升' : '降'} ${Math.abs(value)} 個半音`}

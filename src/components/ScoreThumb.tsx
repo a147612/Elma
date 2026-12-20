@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useBlobUrl } from '../hooks/useBlobUrl';
 import type { Score } from '../lib/types';
+import { reduced } from '../lib/motion';
 
 /** First page of a score; a drawn staff sketch until the image is here. */
 export function ScoreThumb({ score, className = '', style }: { score: Score; className?: string; style?: React.CSSProperties }) {
@@ -16,10 +17,15 @@ export function ScoreThumb({ score, className = '', style }: { score: Score; cla
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engrave, fromPage, score.id]);
   return (
-    <span className={`thumb ${className}`} style={style}>
-      {url ? <img src={url} alt="" draggable={false} /> : <Sketch seed={score.id} />}
+    <span className={`thumb ${className}`} style={style} data-thumb={score.id}>
+      {url ? <img src={url} alt="" draggable={false} onLoad={fadeIn} /> : <Sketch seed={score.id} />}
     </span>
   );
+}
+
+/** The picture fades in over its sketch instead of popping in. */
+function fadeIn(e: React.SyntheticEvent<HTMLImageElement>) {
+  if (!reduced()) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
 }
 
 function Sketch({ seed }: { seed: string }) {
