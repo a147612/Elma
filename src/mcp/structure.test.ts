@@ -5,7 +5,7 @@ import createVerovioModule from 'verovio/wasm';
 import { VerovioToolkit } from 'verovio/esm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeHandlers } from '../lib/music/verovioCore';
-import { MeiDoc, idOf } from '../lib/music/mei';
+import { MeiDoc, closest, idOf } from '../lib/music/mei';
 import { clefAt, parseStaffText } from '../lib/music/structure';
 import { applyEdits } from './edits';
 import { installDom } from './dom';
@@ -300,5 +300,90 @@ describe('fingering', () => {
     expect(() => applyEdits(doc, [{ op: 'fingering', measure: 2, staff: 1, text: '1 2' }])).toThrow(/has 4 notes or chords, the text gives 2/);
     expect(tk.loadData(doc.toString())).toBeTruthy();
     expect(tk.renderToSVG(1)).toMatch(/class="fing"/);
+  });
+});
+
+describe('two voices in one staff', () => {
+  it('writes an upper and a lower voice, ties each into the next measure, and Verovio plays both', () => {
+    const doc = new MeiDoc(mei);
+    const out = applyEdits(doc, [
+      { op: 'rewrite', measure: 3, staff: 2, text: 'C4/4. C4/8~ C4/2 | G3/1' },
+      { op: 'rewrite', measure: 2, staff: 2, text: 'r/4 r/8 C4/8~ C4/4. C4/8~ | G3/1~' },
+    ]);
+    expect(out[1]).toMatch(/m2 staff 2: rewritten, 6 events/);
+    const m2 = read(doc, 2);
+    expect(m2).toContain('LH v5: r/4');
+    expect(m2).toMatch(/LH v6: G3~\/1/);
+    expect(read(doc, 3)).toMatch(/LH v6: G3\/1/);
+    expect(m2 + read(doc, 3)).not.toContain('⚠');
+    // C4/8~ C4/4. in m2, C4/8~ into m3, G3 into m3, C4/8~ C4/2 in m3.
+    expect(doc.all('tie')).toHaveLength(4);
+    const ends = doc.all('tie').map((t) => doc.el((t.getAttribute('endid') ?? '').replace(/^#/, ''))!);
+    expect(ends.filter((n) => n.getAttribute('pname') === 'g').map((n) => closest(n, 'layer')!.getAttribute('n'))).toEqual(['6']);
+    play(doc);
+    // One voice again takes the second away.
+    applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 2, text: '[G3 C4]/1' }]);
+    expect(read(doc, 2)).not.toContain('LH v6');
+  });
+
+  it('says which voice does not fill the bar', () => {
+    const doc = new MeiDoc(mei);
+    expect(() => applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 2, text: 'C4/1 | G3/2' }])).toThrow(/voice 2: these events last 2 beats/);
+  });
+});
+
+describe('slurs, articulations and barlines', () => {
+  const notesOf = (doc: MeiDoc, n: number, staff = 1) =>
+    doc.all('note', Array.from(doc.measures()[n - 1].children).find((c) => c.localName === 'staff' && c.getAttribute('n') === String(staff))!);
+
+  it('adds a slur, also across a barline, and takes it away', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [
+      { op: 'rewrite', measure: 1, staff: 1, text: 'C5/4 D5/4 E5/4 F5/4' },
+      { op: 'rewrite', measure: 2, staff: 1, text: 'G5/2 E5/2' },
+    ]);
+    const [a, , c, d] = notesOf(doc, 1);
+    const [e] = notesOf(doc, 2);
+    const out = applyEdits(doc, [
+      { op: 'slur', id: idOf(a), to: idOf(c) },
+      { op: 'slur', id: idOf(d), to: idOf(e) },
+    ]);
+    expect(out[0]).toMatch(/^slur .+→.+ \(/);
+    expect(doc.all('slur')).toHaveLength(2);
+    expect(read(doc, 1)).toMatch(/slur \S+→\S+/);
+    expect(tk.loadData(doc.toString())).toBeTruthy();
+    expect(tk.renderToSVG(1)).toMatch(/class="slur"/);
+    expect(() => applyEdits(doc, [{ op: 'slur', id: idOf(c), to: idOf(a) }])).toThrow(/must come after/);
+    applyEdits(doc, [{ op: 'slur', id: idOf(a), on: false }]);
+    expect(doc.all('slur')).toHaveLength(1);
+  });
+
+  it('puts a tenuto on a note, shows it, and takes it off', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [{ op: 'rewrite', measure: 1, staff: 1, text: 'C5/4 D5/4 E5/4 F5/4' }]);
+    const [a, b] = notesOf(doc, 1);
+    applyEdits(doc, [
+      { op: 'artic', id: idOf(a), kind: 'ten' },
+      { op: 'artic', id: idOf(b), kind: 'staccato' },
+    ]);
+    expect(read(doc, 1)).toContain('C5/4·ten (');
+    expect(read(doc, 1)).toContain('D5/4·stacc (');
+    expect(tk.loadData(doc.toString())).toBeTruthy();
+    expect(tk.renderToSVG(1)).toMatch(/class="artic"/);
+    applyEdits(doc, [{ op: 'artic', id: idOf(a), kind: 'ten', on: false }]);
+    expect(read(doc, 1)).not.toContain('·ten');
+    expect(() => applyEdits(doc, [{ op: 'artic', id: idOf(a), kind: 'wobble' }])).toThrow(/kind must be/);
+  });
+
+  it('sets a double bar and leaves repeat barlines to repeat', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [{ op: 'barline', measure: 2, kind: 'double' }]);
+    expect(doc.measures()[1].getAttribute('right')).toBe('dbl');
+    expect(read(doc, 2)).toContain('‖ double bar at end');
+    play(doc);
+    applyEdits(doc, [{ op: 'barline', measure: 2, kind: 'single' }]);
+    expect(doc.measures()[1].hasAttribute('right')).toBe(false);
+    applyEdits(doc, [{ op: 'repeat', measure: 3, side: 'end', on: true }]);
+    expect(() => applyEdits(doc, [{ op: 'barline', measure: 3, kind: 'double' }])).toThrow(/repeat sign/);
   });
 });

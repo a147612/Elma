@@ -102,18 +102,30 @@ function beatLength(m: Meter): number {
 
 /**
  * Write one staff of a measure out again from text (see parseStaffText):
- * every voice of that staff is replaced by one voice with these events,
- * beamed by beat, accidentals written where the key and bar need them.
- * Ties coming in from the previous measure stay when the new first event
- * has that pitch. Returns the ids of the new events.
+ * every voice of that staff is replaced by these events, beamed by beat,
+ * accidentals written where the key and bar need them. Voices are separated
+ * by "|" (upper voice first, each fills the bar); without one the staff gets
+ * a single voice. Ties coming in from the previous measure stay when a new
+ * first event has that pitch. Returns the ids of the new events.
  */
 export function rewriteStaff(doc: MeiDoc, measure: Element, staffN: number, text: string): string[] {
-  const events = parseStaffText(text);
   const meter = doc.meterAt(measure);
   const want = (meter.count * 4) / meter.unit;
-  const total = events.reduce((s, e) => s + (e.kind === 'mRest' ? want : quarters(e.dur, e.dots)), 0);
-  if (Math.abs(total - want) > 1e-6) throw new Error(`these events last ${Math.round(total * 1000) / 1000} beats, the bar has ${want}`);
-  if (events.some((e) => e.kind === 'mRest') && events.length > 1) throw new Error('R (whole-bar rest) must be alone');
+  const parts = text.split('|').map((t) => t.trim());
+  if (parts.length > 4) throw new Error('at most 4 voices');
+  const voices = parts.map((part, v) => {
+    const label = parts.length > 1 ? `voice ${v + 1}: ` : '';
+    let events: Ev[];
+    try {
+      events = parseStaffText(part);
+    } catch (e) {
+      throw new Error(`${label}${(e as Error).message}`);
+    }
+    const total = events.reduce((s, e) => s + (e.kind === 'mRest' ? want : quarters(e.dur, e.dots)), 0);
+    if (Math.abs(total - want) > 1e-6) throw new Error(`${label}these events last ${Math.round(total * 1000) / 1000} beats, the bar has ${want}`);
+    if (events.some((e) => e.kind === 'mRest') && events.length > 1) throw new Error(`${label}R (whole-bar rest) must be alone`);
+    return events;
+  });
   let staff = staffEl(measure, staffN);
   if (!staff) {
     if (staffN < 1 || staffN > doc.staffCount()) throw new Error(`no staff ${staffN}`);
@@ -126,11 +138,8 @@ export function rewriteStaff(doc: MeiDoc, measure: Element, staffN: number, text
 
   // What goes away, and the ties that come in from the previous measure.
   const gone = new Set<string>();
-  const oldFirst: Element[] = [];
   for (const ly of layers) {
     for (const x of [ly, ...Array.from(ly.getElementsByTagName('*'))]) if (idOf(x)) gone.add(idOf(x));
-    const first = Array.from(ly.getElementsByTagName('*')).find((x) => EVENTS.has(x.localName));
-    if (first) oldFirst.push(first);
   }
   const incoming = doc.all('tie').filter((t) => {
     const end = (t.getAttribute('endid') ?? '').replace(/^#/, '');
@@ -138,89 +147,98 @@ export function rewriteStaff(doc: MeiDoc, measure: Element, staffN: number, text
     return gone.has(end) && !gone.has(start) && doc.measureOf(t) !== measure;
   });
 
-  // Build the new voice.
-  const layer = doc.create('layer', { n: layerN });
+  // Build the new voices: the first keeps the staff's usual number, the others count on from it.
   const alters = new Map<Element, number>();
   const made: Element[] = [];
+  const firsts: Element[] = [];
   const tied: Element[] = [];
-  let pos = 0;
-  let group: Element[] = [];
-  let groupBeat = -1;
   const beat = beatLength(meter);
-  const flush = () => {
-    if (group.length > 1) {
-      const beam = doc.create('beam');
-      layer.insertBefore(beam, group[0]);
-      for (const g of group) beam.appendChild(g);
-    }
-    group = [];
-    groupBeat = -1;
-  };
-  for (const e of events) {
-    let el: Element;
-    if (e.kind === 'mRest') {
-      el = doc.create('mRest');
-    } else if (e.kind === 'rest' || e.kind === 'space') {
-      el = doc.create(e.kind, { dur: e.dur });
-      if (e.dots) el.setAttribute('dots', String(e.dots));
-    } else {
-      const notes = e.pitches.map((p) => {
-        const n = doc.create('note', { pname: p.pname, oct: p.oct });
-        alters.set(n, p.alter);
-        if (p.tie) tied.push(n);
-        return n;
-      });
-      if (notes.length === 1) {
-        el = notes[0];
-        el.setAttribute('dur', e.dur);
+  const newLayers = voices.map((events, v) => {
+    const layer = doc.create('layer', { n: v === 0 ? layerN : String((Number(layerN) || 1) + v) });
+    let pos = 0;
+    let group: Element[] = [];
+    let groupBeat = -1;
+    const flush = () => {
+      if (group.length > 1) {
+        const beam = doc.create('beam');
+        layer.insertBefore(beam, group[0]);
+        for (const g of group) beam.appendChild(g);
+      }
+      group = [];
+      groupBeat = -1;
+    };
+    for (const e of events) {
+      let el: Element;
+      if (e.kind === 'mRest') {
+        el = doc.create('mRest');
+      } else if (e.kind === 'rest' || e.kind === 'space') {
+        el = doc.create(e.kind, { dur: e.dur });
+        if (e.dots) el.setAttribute('dots', String(e.dots));
       } else {
-        el = doc.create('chord', { dur: e.dur });
-        for (const n of notes) el.appendChild(n);
+        const notes = e.pitches.map((p) => {
+          const n = doc.create('note', { pname: p.pname, oct: p.oct });
+          alters.set(n, p.alter);
+          if (p.tie) tied.push(n);
+          return n;
+        });
+        if (notes.length === 1) {
+          el = notes[0];
+          el.setAttribute('dur', e.dur);
+        } else {
+          el = doc.create('chord', { dur: e.dur });
+          for (const n of notes) el.appendChild(n);
+        }
+        if (e.dots) el.setAttribute('dots', String(e.dots));
       }
-      if (e.dots) el.setAttribute('dots', String(e.dots));
+      layer.appendChild(el);
+      made.push(el);
+      if (pos === 0) firsts.push(el);
+      // Beams: notes shorter than a quarter, within one beat, rests break them.
+      if (e.kind === 'note' && Number(e.dur) >= 8) {
+        const len = quarters(e.dur, e.dots);
+        const b0 = Math.floor(pos / beat + 1e-9);
+        const b1 = Math.floor((pos + len) / beat - 1e-9);
+        if (b0 !== b1) flush();
+        else {
+          if (groupBeat !== b0) flush();
+          group.push(el);
+          groupBeat = b0;
+        }
+      } else flush();
+      if (e.kind !== 'mRest') pos += quarters(e.dur, e.dots);
     }
-    layer.appendChild(el);
-    made.push(el);
-    // Beams: notes shorter than a quarter, within one beat, rests break them.
-    if (e.kind === 'note' && Number(e.dur) >= 8) {
-      const len = quarters(e.dur, e.dots);
-      const b0 = Math.floor(pos / beat + 1e-9);
-      const b1 = Math.floor((pos + len) / beat - 1e-9);
-      if (b0 !== b1) flush();
-      else {
-        if (groupBeat !== b0) flush();
-        group.push(el);
-        groupBeat = b0;
-      }
-    } else flush();
-    if (e.kind !== 'mRest') pos += quarters(e.dur, e.dots);
-  }
-  flush();
+    flush();
+    return layer;
+  });
 
   // Swap the voices, drop marks that pointed at the old notes.
   for (const c of pointingAt(doc, gone)) if (!incoming.includes(c)) c.parentNode?.removeChild(c);
   for (const ly of layers) staff.removeChild(ly);
-  staff.appendChild(layer);
+  for (const ly of newLayers) staff.appendChild(ly);
   doc.reindex();
 
   // Accidentals: written only where the key and the bar do not give them.
-  for (const n of doc.all('note', layer)) {
-    const alter = alters.get(n) ?? 0;
-    const implied = doc.impliedAlter(n);
-    if (implied === alter) {
-      if (alter !== 0) n.setAttribute('accid.ges', alterAccid(alter));
-    } else n.appendChild(doc.create('accid', { accid: alterAccid(alter) }));
+  for (const ly of newLayers) {
+    for (const n of doc.all('note', ly)) {
+      const alter = alters.get(n) ?? 0;
+      const implied = doc.impliedAlter(n);
+      if (implied === alter) {
+        if (alter !== 0) n.setAttribute('accid.ges', alterAccid(alter));
+      } else n.appendChild(doc.create('accid', { accid: alterAccid(alter) }));
+    }
   }
   doc.reindex();
 
-  // Ties from the previous measure land on the same pitch, or go.
-  const firstEv = made[0];
-  const firstNotes = !firstEv ? [] : firstEv.localName === 'chord' ? doc.chordNotes(firstEv) : firstEv.localName === 'note' ? [firstEv] : [];
+  // Ties from the previous measure land on the same pitch at the start of a voice, or go.
+  const firstNotes = firsts.flatMap((ev) => (ev.localName === 'chord' ? doc.chordNotes(ev) : ev.localName === 'note' ? [ev] : []));
+  const taken = new Set<Element>();
   for (const t of incoming) {
     const start = doc.el((t.getAttribute('startid') ?? '').replace(/^#/, ''));
-    const hit = start && firstNotes.find((n) => n.getAttribute('pname') === start.getAttribute('pname') && n.getAttribute('oct') === start.getAttribute('oct'));
-    if (hit) t.setAttribute('endid', `#${idOf(hit)}`);
-    else t.parentNode?.removeChild(t);
+    const hit = start && firstNotes.find((n) => !taken.has(n) && n.getAttribute('pname') === start.getAttribute('pname') && n.getAttribute('oct') === start.getAttribute('oct'));
+    if (hit) {
+      t.setAttribute('endid', `#${idOf(hit)}`);
+      taken.add(hit);
+    } else t.parentNode?.removeChild(t);
   }
   for (const n of tied) toggleTie(doc, idOf(n));
   settleMetcon(doc, [measure]);
@@ -507,6 +525,109 @@ export function setFingering(doc: MeiDoc, measure: Element, staffN: number, text
   });
   doc.reindex();
   return made;
+}
+
+// ---- slurs, articulations, barlines ---------------------------------------------
+
+/** The note or chord an id stands for (a note in a chord means the chord). */
+function eventFor(doc: MeiDoc, id: string, what: string): Element {
+  const el = doc.el(id.replace(/^#/, ''));
+  if (!el || !['note', 'chord'].includes(el.localName)) throw new Error(`${what}: ${id} is not a note or chord`);
+  return doc.eventOf(el);
+}
+
+/** Position of an event in the score, for checking that a slur runs forwards. */
+function eventOrder(doc: MeiDoc, ev: Element): [number, number] {
+  const m = doc.measureOf(ev)!;
+  const mi = doc.measures().indexOf(m);
+  const layer = closest(ev, 'layer');
+  const events = layer ? Array.from(layer.getElementsByTagName('*')).filter((x) => EVENTS.has(x.localName)) : [];
+  let q = 0;
+  for (const x of events) {
+    if (x === ev) break;
+    if (x.parentElement?.localName === 'chord' || x.getAttribute('grace')) continue;
+    const dur = x.getAttribute('dur');
+    if (dur && DURS.has(dur)) q += quarters(dur, Number(x.getAttribute('dots') ?? 0));
+  }
+  return [mi, q];
+}
+
+/**
+ * A slur (phrase arc) from one note or chord to a later one, also across
+ * barlines; or, with on = false, take away the slur that starts at `fromId`.
+ */
+export function setSlur(doc: MeiDoc, fromId: string, toId: string | undefined, on = true): string {
+  const from = eventFor(doc, fromId, 'slur');
+  const startRefs = new Set([idOf(from), ...(from.localName === 'chord' ? doc.chordNotes(from).map(idOf) : [])].map((x) => `#${x}`));
+  const existing = doc.all('slur').filter((sl) => startRefs.has(sl.getAttribute('startid') ?? ''));
+  if (!on) {
+    if (!existing.length) throw new Error(`slur: no slur starts at ${fromId}`);
+    for (const sl of existing) sl.parentNode?.removeChild(sl);
+    doc.reindex();
+    return `removed ${existing.length} slur${existing.length > 1 ? 's' : ''}`;
+  }
+  if (!toId) throw new Error('slur: needs to (the id of the last note under the slur)');
+  const to = eventFor(doc, toId, 'slur');
+  if (to === from) throw new Error('slur: from and to are the same note');
+  const [m1, q1] = eventOrder(doc, from);
+  const [m2, q2] = eventOrder(doc, to);
+  if (m2 < m1 || (m2 === m1 && q2 <= q1)) throw new Error('slur: "to" must come after the first note');
+  const staff = doc.staffOf(from);
+  if (doc.staffOf(to) !== staff) throw new Error('slur: both notes must be on the same staff');
+  for (const sl of existing) if (sl.getAttribute('endid') === `#${idOf(to)}`) sl.parentNode?.removeChild(sl);
+  const slur = doc.create('slur', { staff, startid: `#${idOf(from)}`, endid: `#${idOf(to)}` });
+  doc.measureOf(from)!.appendChild(slur);
+  doc.reindex();
+  return idOf(slur);
+}
+
+const ARTICS: Record<string, string> = {
+  stacc: 'stacc', staccato: 'stacc', '.': 'stacc',
+  ten: 'ten', tenuto: 'ten', '-': 'ten',
+  acc: 'acc', accent: 'acc', '>': 'acc',
+  marc: 'marc', marcato: 'marc', '^': 'marc',
+  stacciss: 'stacciss', staccatissimo: 'stacciss',
+};
+
+/** Articulations written on a note or chord (`<artic>` children and @artic). */
+export function articsOf(ev: Element): string[] {
+  const own = (ev.getAttribute('artic') ?? '').split(/\s+/).filter(Boolean);
+  const kids = Array.from(ev.children)
+    .filter((c) => c.localName === 'artic')
+    .flatMap((c) => (c.getAttribute('artic') ?? '').split(/\s+/).filter(Boolean));
+  return [...own, ...kids];
+}
+
+/** Put an articulation (staccato, tenuto, accent, marcato) on a note or chord, or take it off. */
+export function setArtic(doc: MeiDoc, id: string, kind: string, on = true): string {
+  const ev = eventFor(doc, id, 'artic');
+  const artic = ARTICS[kind.trim().toLowerCase()];
+  if (!artic) throw new Error('artic: kind must be stacc, ten, acc, marc or stacciss');
+  const own = (ev.getAttribute('artic') ?? '').split(/\s+/).filter((a) => a && a !== artic);
+  if (own.length) ev.setAttribute('artic', own.join(' '));
+  else ev.removeAttribute('artic');
+  for (const c of Array.from(ev.children)) if (c.localName === 'artic' && c.getAttribute('artic') === artic) ev.removeChild(c);
+  if (on) {
+    // Verovio wants <artic> before the notes of a chord.
+    const el = doc.create('artic', { artic });
+    ev.insertBefore(el, ev.firstChild);
+  }
+  doc.reindex();
+  return artic;
+}
+
+const BARLINES: Record<string, string | null> = { double: 'dbl', dbl: 'dbl', end: 'end', final: 'end', single: null, normal: null, dashed: 'dashed', dotted: 'dotted' };
+
+/** The barline at the end of a measure: double, end (final), dashed, or a plain single one. */
+export function setBarline(measure: Element, kind: string): string {
+  const k = kind.trim().toLowerCase();
+  if (!(k in BARLINES)) throw new Error('barline: kind must be double, end, single, dashed or dotted');
+  const cur = measure.getAttribute('right') ?? '';
+  if (/rpt/.test(cur)) throw new Error(`m${measure.getAttribute('n')} ends with a repeat sign; change it with repeat`);
+  const val = BARLINES[k];
+  if (val) measure.setAttribute('right', val);
+  else measure.removeAttribute('right');
+  return val ?? 'single';
 }
 
 // ---- endings --------------------------------------------------------------------
