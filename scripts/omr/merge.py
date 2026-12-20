@@ -13,9 +13,11 @@ This pass, on the MusicXML Audiveris exported:
 * folds one-staff parts into the two-staff piano part, measure by measure,
   where the piano part is silent and they play (so a real voice part over a
   piano, which plays at the same time, is left alone);
-* joins the movements in order into one score, numbering measures on.
+* joins the movements in order into one score, numbering measures on;
+* with --renumber (photographed pages), numbers the measures 1, 2, 3 … in
+  order, since Audiveris' own numbers drift where it misjudged a rhythm.
 
-  merge.py <out.mxl> <a.mxl> [<b.mxl> ...]   prints MERGE {...} on success
+  merge.py [--renumber] <out.mxl> <a.mxl> [<b.mxl> ...]   prints MERGE {...} on success
 """
 import copy
 import json
@@ -491,20 +493,71 @@ def join(scores):
     return first
 
 
+# ---- measure numbers -------------------------------------------------------------------
+
+
+def bar_length(measure, div):
+    """Length of a full bar in divisions, from the measure's time signature."""
+    t = measure.find('attributes/time')
+    if t is None:
+        return None
+    try:
+        beats = sum(int(b) for b in t.findtext('beats').split('+'))
+        return beats * 4 * div // int(t.findtext('beat-type'))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def renumber(score):
+    """Number the measures 1, 2, 3 … in the order they stand. On photographed
+    pages Audiveris misjudges rhythms, then marks full bars as pickups or as
+    halves of one bar sharing a number, and every later number drifts. Only a
+    first bar that is short in every part stays a pickup (number 0).
+    Returns how many measures changed."""
+    parts = score.findall('part')
+    if not parts:
+        return 0
+    firsts = [p.find('measure') for p in parts]
+    pickup = firsts[0] is not None and firsts[0].get('implicit') == 'yes'
+    for first, part in zip(firsts, parts):
+        if first is None:
+            continue
+        full = bar_length(first, divisions_per_measure(part)[0])
+        if not full or length(first) > 0.75 * full:
+            pickup = False
+    changed = 0
+    for part in parts:
+        for i, m in enumerate(part.findall('measure')):
+            keep = pickup and i == 0
+            n = str(i if pickup else i + 1)
+            if m.get('number') != n or (m.get('implicit') and not keep):
+                changed += 1
+            m.set('number', n)
+            if not keep:
+                m.attrib.pop('implicit', None)
+    return changed
+
+
 def main():
-    out, *files = sys.argv[1:]
+    args = sys.argv[1:]
+    numbered = '--renumber' in args
+    out, *files = [a for a in args if a != '--renumber']
     scores = [read_mxl(f) for f in files]
     folded = [fold_parts(s) for s in scores]
-    if len(scores) == 1 and not folded[0]:
-        print('MERGE', json.dumps({'folded': 0, 'movements': 1}))
-        sys.exit(2)  # nothing to do
     if len(scores) > 1 and any(len(s.findall('part')) != 1 for s in scores):
         print('MERGE', json.dumps({'folded': sum(folded), 'movements': len(scores), 'parts': 'several'}))
         sys.exit(3)  # several real parts: leave the movements as they are
     score = join(scores) if len(scores) > 1 else scores[0]
+    renumbered = renumber(score) if numbered else 0
+    if len(scores) == 1 and not folded[0] and not renumbered:
+        print('MERGE', json.dumps({'folded': 0, 'movements': 1}))
+        sys.exit(2)  # nothing to do
     write_mxl(score, out)
-    print('MERGE', json.dumps({'folded': sum(folded), 'movements': len(scores),
-                               'measures': len(score.find('part').findall('measure'))}))
+    info = {'folded': sum(folded), 'movements': len(scores),
+            'measures': len(score.find('part').findall('measure'))}
+    if numbered:
+        info['renumbered'] = renumbered
+    print('MERGE', json.dumps(info))
 
 
 if __name__ == '__main__':

@@ -209,14 +209,16 @@ def prepare_photos(pdf):
         return pdf, {'error': f'{type(e).__name__}: {e}'[:200]}
 
 
-def merge_pieces(files):
+def merge_pieces(files, renumber=False):
     """One score from Audiveris' pieces (merge.py): one-staff parts folded
-    back into the piano part, movements joined. Keeps the files on failure."""
+    back into the piano part, movements joined, and for photographed pages
+    the measures numbered in order. Keeps the files on failure."""
     if not files:
         return files, None
     out = os.path.join(os.path.dirname(files[0]), 'score.merged.mxl')
     try:
-        p = subprocess.run([sys.executable, os.path.join(HERE, 'merge.py'), out, *files],
+        p = subprocess.run([sys.executable, os.path.join(HERE, 'merge.py'),
+                            *(['--renumber'] if renumber else []), out, *files],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         text = p.stdout.decode('utf-8', 'replace')
         print(text[-2000:], flush=True)
@@ -251,7 +253,7 @@ def recognise_all(pdf, lang):
         files, log, code, _, textless = recognise_best(pdf, lang)
         photo = dict(photo or {}, fallback=True)
     fixed = post_fix(files)
-    files, merged = merge_pieces(files)
+    files, merged = merge_pieces(files, renumber=bool((photo or {}).get('pages')))
     return files, log, code, round(time.time() - started), textless, fixed, photo, merged
 
 
