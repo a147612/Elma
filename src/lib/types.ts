@@ -204,9 +204,23 @@ export type PageAnnotations = SyncFields & {
   items: AnnotItem[];
 };
 
+/** Which 16:9 part of a picture a cover shows: left, top and width as fractions of the picture's width / height. */
+export type CoverCrop = { x: number; y: number; w: number };
+
 export type Category = SyncFields & {
   name: string;
+  /** The cover shown everywhere: 960 × 540 JPEG. */
   coverId?: string | null;
+  /**
+   * The picture the cover was cut from (long side at most 2000 px), kept so
+   * 調整範圍 can start from it again. Covers made before v0.8.7 have none:
+   * their 960 × 540 cover is the original then.
+   */
+  coverSrcId?: string | null;
+  /** The part of the original the cover shows (none = centred, just filling). */
+  coverCrop?: CoverCrop | null;
+  /** Which band of the cover the wide category banner shows: 0 top … 1 bottom (none = 0.5, the middle). */
+  bannerY?: number | null;
   /** Reserved for nested categories. */
   parentId?: string | null;
   sortOrder: number;

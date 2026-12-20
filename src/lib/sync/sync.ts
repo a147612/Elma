@@ -3,7 +3,7 @@ import type { Session as AuthSession, User } from '@supabase/supabase-js';
 import { db, getMeta, setMeta, tableFor } from '../db';
 import { mergeItems, sameItems } from '../annot/model';
 import { onLocalChange, stamp } from '../repo';
-import type { FileRef, PageAnnotations, RecordKind, Score, StoredFile, SyncFields } from '../types';
+import type { Category, FileRef, PageAnnotations, RecordKind, Score, StoredFile, SyncFields } from '../types';
 import { BUCKET, cloudConfigured, supabase } from './supabase';
 
 // Local-first sync with Supabase.
@@ -17,7 +17,8 @@ import { BUCKET, cloudConfigured, supabase } from './supabase';
 //   3. pushes local records marked dirty (a server trigger ignores a push that
 //      is older than what the server already has);
 //   4. removes Storage files of deleted scores and covers;
-//   5. fetches missing thumbnails and covers so the library looks complete.
+//   5. fetches missing thumbnails and covers so the library looks complete
+//      (a cover's original only when 調整範圍 needs it).
 // Full PDFs and page images download when a score is first opened, or all at
 // once from 設定.
 
@@ -217,7 +218,13 @@ async function applyRemote(row: Row) {
     const stale = before.filter((id) => !now.has(id));
     if (stale.length) await db.files.bulkDelete(stale);
   }
-  if (rec.deleted && row.kind === 'score') {
+  if (row.kind === 'category' && local) {
+    // A cover changed or removed elsewhere: drop the local copies of the old one.
+    const now = new Set(coverFileIds(rec as unknown as Category));
+    const stale = coverFileIds(local as unknown as Category).filter((id) => !now.has(id));
+    if (stale.length) await db.files.bulkDelete(stale);
+  }
+  if (rec.deleted && (row.kind === 'score' || row.kind === 'category')) {
     await db.files.where('ownerId').equals(row.id).delete();
   }
 }
@@ -285,6 +292,10 @@ async function fetchSmallFiles() {
 }
 
 // ---- files -------------------------------------------------------------------
+
+function coverFileIds(c: Category): string[] {
+  return [c.coverId, c.coverSrcId].filter((x): x is string => !!x);
+}
 
 function musicFileIds(s: Score): string[] {
   return s.music ? [s.music.file.id, s.music.original.id] : [];

@@ -1,6 +1,6 @@
 import { diffItems } from './annot/model';
 import { db, getMeta, setMeta } from './db';
-import type { AnnotItem, AnnotLayer, Category, FileRef, FileRole, PageAnnotations, PracticeLog, PracticePrefs, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
+import type { AnnotItem, AnnotLayer, Category, CoverCrop, FileRef, FileRole, PageAnnotations, PracticeLog, PracticePrefs, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
 
 export function newId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -214,15 +214,33 @@ export async function copyAnnotations(fromScoreId: string, toScoreId: string): P
 
 // ---- categories --------------------------------------------------------------
 
-export async function createCategory(name: string, cover: Blob | null): Promise<Category> {
+/**
+ * A cover chosen on 調整封面. `src` is a newly chosen original (left out when the
+ * category keeps its own); `cover` is the 960 × 540 picture to show (left out when
+ * the crop did not change, e.g. only the banner band moved).
+ */
+export type CoverPatch = {
+  src?: Blob;
+  cover?: Blob;
+  crop: CoverCrop;
+  bannerY: number;
+};
+
+const coverFiles = (c: Pick<Category, 'coverId' | 'coverSrcId'>) => [c.coverId, c.coverSrcId].filter((x): x is string => !!x);
+
+export async function createCategory(name: string, cover: (CoverPatch & { src: Blob; cover: Blob }) | null): Promise<Category> {
   const id = newId();
-  const coverRef = cover ? await putFile(cover, 'cover', id) : null;
+  const srcRef = cover ? await putFile(cover.src, 'cover', id) : null;
+  const coverRef = cover ? await putFile(cover.cover, 'cover', id) : null;
   const last = await db.categories.orderBy('sortOrder').last();
   const now = stamp();
   const c: Category = {
     id,
     name,
     coverId: coverRef?.id ?? null,
+    coverSrcId: srcRef?.id ?? null,
+    coverCrop: cover?.crop ?? null,
+    bannerY: cover?.bannerY ?? null,
     parentId: null,
     sortOrder: (last?.sortOrder ?? 0) + 1,
     createdAt: now,
@@ -235,17 +253,35 @@ export async function createCategory(name: string, cover: Blob | null): Promise<
   return c;
 }
 
-export async function updateCategory(id: string, patch: { name?: string; cover?: Blob | null }): Promise<void> {
+/** `cover`: a new or re-cut cover, or null for the drawn default. */
+export async function updateCategory(id: string, patch: { name?: string; cover?: CoverPatch | null }): Promise<void> {
   const c = await db.categories.get(id);
   if (!c) return;
   const next: Partial<Category> = { updatedAt: stamp(), dirty: 1 };
   if (patch.name !== undefined) next.name = patch.name;
-  if (patch.cover !== undefined) {
-    if (c.coverId) {
-      await db.files.delete(c.coverId);
-      await queueRemoteDelete([c.coverId]);
+  const drop: string[] = [];
+  if (patch.cover === null) {
+    drop.push(...coverFiles(c));
+    Object.assign(next, { coverId: null, coverSrcId: null, coverCrop: null, bannerY: null });
+  } else if (patch.cover) {
+    const p = patch.cover;
+    let srcId = c.coverSrcId ?? null;
+    let coverId = c.coverId ?? null;
+    if (p.src) {
+      if (srcId) drop.push(srcId);
+      srcId = (await putFile(p.src, 'cover', id)).id;
     }
-    next.coverId = patch.cover ? (await putFile(patch.cover, 'cover', id)).id : null;
+    if (p.cover) {
+      // A cover from before originals were kept was cut again from itself: it is the original now.
+      if (coverId && !srcId) srcId = coverId;
+      else if (coverId) drop.push(coverId);
+      coverId = (await putFile(p.cover, 'cover', id)).id;
+    }
+    Object.assign(next, { coverId, coverSrcId: srcId, coverCrop: p.crop, bannerY: p.bannerY });
+  }
+  if (drop.length) {
+    await db.files.bulkDelete(drop);
+    await queueRemoteDelete(drop);
   }
   await db.categories.update(id, next);
   changed();
@@ -264,9 +300,10 @@ export async function deleteCategory(id: string): Promise<void> {
         dirty: 1,
       });
     }
-    if (c.coverId) {
-      await db.files.delete(c.coverId);
-      await queueRemoteDelete([c.coverId]);
+    const files = coverFiles(c);
+    if (files.length) {
+      await db.files.bulkDelete(files);
+      await queueRemoteDelete(files);
     }
   });
   changed();

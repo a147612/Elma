@@ -1,4 +1,6 @@
+import { COVER_H, COVER_W, cropRect, ORIGINAL_MAX } from './coverCrop';
 import { canvasToBlob } from './pdf';
+import type { CoverCrop } from './types';
 
 type Drawable = ImageBitmap | HTMLImageElement;
 
@@ -90,21 +92,39 @@ export async function imageThumbnail(blob: Blob): Promise<Blob> {
   return canvasToBlob(drawScaled(d, 680), 'image/jpeg', 0.8);
 }
 
-/** Category cover: center-crop to 16:9 at 960 × 540. */
-export async function prepareCover(blob: Blob): Promise<Blob> {
+/**
+ * The original a category cover is cut from: upright (camera rotation applied),
+ * at most 2000 px on its long side, JPEG. Kept so the crop can be changed later.
+ */
+export async function prepareCoverSource(blob: Blob): Promise<{ blob: Blob; w: number; h: number }> {
   const d = await loadImage(blob);
+  const c = drawScaled(d, ORIGINAL_MAX);
+  if ('close' in d) d.close();
+  return { blob: await canvasToBlob(c, 'image/jpeg', 0.86), w: c.width, h: c.height };
+}
+
+/** Width and height of a stored picture. */
+export async function pictureSize(blob: Blob): Promise<{ w: number; h: number }> {
+  const d = await loadImage(blob);
+  const s = size(d);
+  if ('close' in d) d.close();
+  return s;
+}
+
+/** Category cover: the chosen 16:9 part of the original at 960 × 540 (no crop = centred, just filling). */
+export async function renderCover(original: Blob, crop: CoverCrop | null | undefined): Promise<Blob> {
+  const d = await loadImage(original);
   const { w, h } = size(d);
-  const target = 16 / 9;
-  let sw = w;
-  let sh = h;
-  if (w / h > target) sw = h * target;
-  else sh = w / target;
+  const r = cropRect({ w, h }, crop);
   const c = document.createElement('canvas');
-  c.width = 960;
-  c.height = 540;
+  c.width = COVER_W;
+  c.height = COVER_H;
   const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(d, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+  ctx.drawImage(d, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
+  if ('close' in d) d.close();
   return canvasToBlob(c, 'image/jpeg', 0.85);
 }
 

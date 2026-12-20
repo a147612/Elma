@@ -64,6 +64,17 @@ export const IconPlus = (p: P) => (
     <path d="M12 5v14M5 12h14" />
   </svg>
 );
+export const IconMinus = (p: P) => (
+  <svg {...base(p, 1.8)}>
+    <path d="M5 12h14" />
+  </svg>
+);
+/** 調整範圍: two crop corners. */
+export const IconCrop = (p: P) => (
+  <svg {...base(p, 2)}>
+    <path d="M6 2v16h16M2 6h16v16" />
+  </svg>
+);
 export const IconBack = (p: P) => (
   <svg {...base(p, 2)}>
     <path d="m15 5-7 7 7 7" />
