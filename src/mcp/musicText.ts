@@ -206,6 +206,16 @@ export function measuresText(doc: MeiDoc, fromIdx: number, toIdx: number): strin
       const pk = prevNote ? doc.keyAt(prevNote) : null;
       if (!prev || (pk !== null && pk !== key)) head.push(`key ${keyText(key)}`);
     }
+    // Clef changes written in a definition just before this measure.
+    for (let e = m.previousElementSibling; e && e.localName !== 'measure'; e = e.previousElementSibling) {
+      if (e.localName !== 'scoreDef' && e.localName !== 'staffDef') continue;
+      for (const sd of e.localName === 'staffDef' ? [e] : Array.from(e.getElementsByTagName('*')).filter((x) => x.localName === 'staffDef')) {
+        const c = Array.from(sd.children).find((x) => x.localName === 'clef');
+        const shape = sd.getAttribute('clef.shape') ?? c?.getAttribute('shape');
+        const line = sd.getAttribute('clef.line') ?? c?.getAttribute('line') ?? '';
+        if (shape) head.push(`clef ${staffLabel(Number(sd.getAttribute('n') ?? 1), staves)} ${shape}${line}`);
+      }
+    }
     const ending = closest(m, 'ending');
     if (ending) head.push(`ending ${ending.getAttribute('n') ?? ending.getAttribute('label') ?? ''}`);
     const left = m.getAttribute('left');

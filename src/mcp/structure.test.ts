@@ -1,0 +1,175 @@
+// @vitest-environment node
+// rewrite / meter / clef / add_measure: the bigger repairs for photographed
+// scores. Each result must still load and play in Verovio.
+import createVerovioModule from 'verovio/wasm';
+import { VerovioToolkit } from 'verovio/esm';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { makeHandlers } from '../lib/music/verovioCore';
+import { MeiDoc, idOf } from '../lib/music/mei';
+import { clefAt, parseStaffText } from '../lib/music/structure';
+import { applyEdits } from './edits';
+import { installDom } from './dom';
+import { measuresText } from './musicText';
+import xml from '../lib/music/__fixtures__/test.musicxml?raw';
+
+let mei = '';
+let tk: VerovioToolkit;
+beforeAll(async () => {
+  installDom(true);
+  tk = new VerovioToolkit(await createVerovioModule());
+  mei = makeHandlers(() => tk).convert({ text: xml });
+}, 60_000);
+
+function read(doc: MeiDoc, from: number, to = from): string {
+  return measuresText(doc, from - 1, to - 1);
+}
+
+/** Loads in Verovio; returns the beat (quarters) where each measure starts playing. */
+function play(doc: MeiDoc): number[] {
+  expect(tk.loadData(doc.toString())).toBeTruthy();
+  expect(tk.renderToSVG(1)).toContain('<svg');
+  const map = tk.renderToTimemap({ includeMeasures: true }) as { qstamp: number; measureOn?: string }[];
+  return map.filter((e) => e.measureOn).map((e) => e.qstamp);
+}
+
+describe('parseStaffText', () => {
+  it('reads notes, chords, rests, dots and ties', () => {
+    const ev = parseStaffText('D5/8. [Bb3 F4~]/2 r/16 A5/8~ R');
+    expect(ev).toHaveLength(5);
+    expect(ev[0]).toMatchObject({ kind: 'note', dur: '8', dots: 1 });
+    expect(ev[1]).toMatchObject({ kind: 'note', dur: '2', pitches: [{ pname: 'b', alter: -1, oct: 3, tie: false }, { pname: 'f', tie: true }] });
+    expect(ev[2]).toMatchObject({ kind: 'rest', dur: '16' });
+    expect(ev[3]).toMatchObject({ kind: 'note', pitches: [{ pname: 'a', tie: true }] });
+    expect(ev[4]).toMatchObject({ kind: 'mRest' });
+    expect(() => parseStaffText('H5/4')).toThrow();
+    expect(() => parseStaffText('C5/3')).toThrow();
+  });
+});
+
+describe('rewrite', () => {
+  it('replaces a staff, beams by beat and writes the accidentals the bar needs', () => {
+    const doc = new MeiDoc(mei);
+    const out = applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 1, text: 'D5/8 E5/16 F#5/16 G5/8 F5/16 E5/16 Bb4/2' }]);
+    expect(out[0]).toMatch(/m2 staff 1: rewritten, 7 events/);
+    const text = read(doc, 2);
+    expect(text).toContain('RH v1: D5/8');
+    expect(text).toContain('F♯5*/16');
+    expect(text).toContain('F5*/16'); // natural after the F♯ in the same bar
+    expect(text).toContain('B♭4*/2');
+    expect(text).not.toContain('⚠');
+    const m2 = doc.measures()[1];
+    expect(doc.all('beam', m2)).toHaveLength(2);
+    expect(doc.all('verse', m2).length).toBe(0); // the old notes' lyrics went with them
+    play(doc);
+  });
+
+  it('refuses events that do not fill the bar', () => {
+    const doc = new MeiDoc(mei);
+    expect(() => applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 1, text: 'C5/4 D5/4' }])).toThrow(/last 2 beats, the bar has 4/);
+  });
+
+  it('ties into the next measure and keeps ties coming in', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [
+      { op: 'rewrite', measure: 2, staff: 1, text: 'B4/2 A4/2' },
+      { op: 'rewrite', measure: 1, staff: 1, text: 'E4/4 G4/4 C5/4 B4/4~' },
+    ]);
+    expect(read(doc, 1)).toContain('B4~/4');
+    // Writing m2 again with the same first pitch keeps the tie.
+    applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 1, text: 'B4/4 C5/4 D5/2' }]);
+    expect(read(doc, 1)).toContain('B4~/4');
+    expect(doc.all('tie')).toHaveLength(1);
+    // A different first pitch drops it.
+    applyEdits(doc, [{ op: 'rewrite', measure: 2, staff: 1, text: 'A4/1' }]);
+    expect(read(doc, 1)).not.toContain('~');
+    play(doc);
+  });
+
+  it('writes chords and a whole-bar rest in the left hand', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [
+      { op: 'rewrite', measure: 6, staff: 2, text: '[G2 D3]/4 [A2 E3]/4 [D3 A3]/2' },
+      { op: 'rewrite', measure: 7, staff: 2, text: 'R' },
+    ]);
+    expect(read(doc, 6)).toContain('LH v5: [G2');
+    expect(read(doc, 7)).toContain('LH v5: R (whole bar');
+    play(doc);
+  });
+
+  it('clears the pickup mark once the bar is full', () => {
+    const doc = new MeiDoc(mei);
+    doc.measures()[0].setAttribute('metcon', 'false');
+    expect(read(doc, 1)).toContain('pickup');
+    applyEdits(doc, [{ op: 'rewrite', measure: 1, staff: 1, text: 'E4/4 G4/4 C5/4 B4/4' }]);
+    expect(read(doc, 1)).not.toContain('pickup');
+  });
+});
+
+describe('meter', () => {
+  it('changes the meter for one bar and back', () => {
+    const doc = new MeiDoc(mei);
+    applyEdits(doc, [
+      { op: 'meter', measure: 6, text: '2/4' },
+      { op: 'rewrite', measure: 6, staff: 1, text: 'F#4/4 E4/4' },
+      { op: 'rewrite', measure: 6, staff: 2, text: 'G2/2' },
+      { op: 'meter', measure: 7, text: '4/4' },
+    ]);
+    expect(read(doc, 6)).toMatch(/m6 \([^)]*\) · 2\/4 · \[meter\]/);
+    expect(read(doc, 7)).toMatch(/m7 \([^)]*\) · 4\/4 · \[meter\]/);
+    expect(read(doc, 6, 7)).not.toContain('⚠');
+    const starts = play(doc);
+    // Play order 1 2 3 1 2 4 5 6 7 8: m6 (the 8th bar played) lasts 2 beats.
+    expect(starts[8] - starts[7]).toBe(2);
+    expect(starts[7] - starts[6]).toBe(4);
+    // Setting it back where it already is removes the change.
+    applyEdits(doc, [{ op: 'meter', measure: 7, text: '2/4' }]);
+    expect(read(doc, 7)).not.toContain('[meter]');
+  });
+});
+
+describe('clef', () => {
+  it('adds and removes a clef change', () => {
+    const doc = new MeiDoc(mei);
+    const m3 = doc.measures()[2];
+    expect(clefAt(doc, m3, 2)).toBe('F');
+    applyEdits(doc, [{ op: 'clef', measure: 3, staff: 2, kind: 'G' }]);
+    expect(read(doc, 3)).toContain('[clef G2]');
+    expect(clefAt(doc, doc.measures()[3], 2)).toBe('G');
+    play(doc);
+    applyEdits(doc, [{ op: 'clef', measure: 3, staff: 2, kind: 'F' }]);
+    expect(read(doc, 3)).not.toContain('clef');
+    expect(clefAt(doc, doc.measures()[3], 2)).toBe('F');
+  });
+});
+
+describe('add_measure', () => {
+  it('adds a measure at the end, moves the final barline and numbers on', () => {
+    const doc = new MeiDoc(mei);
+    const last = doc.measures()[7];
+    expect(last.getAttribute('right')).toBe('end');
+    const out = applyEdits(doc, [
+      { op: 'add_measure', measure: 8, side: 'after' },
+      { op: 'rewrite', measure: 9, staff: 1, text: '[C5 E5]/2 [B4 D5]/2' },
+      { op: 'rewrite', measure: 9, staff: 2, text: 'G2/2 C3/2' },
+    ]);
+    expect(out[0]).toMatch(/new measure m9/);
+    const ms = doc.measures();
+    expect(ms).toHaveLength(9);
+    expect(ms.map((m) => m.getAttribute('n'))).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
+    expect(last.getAttribute('right')).toBeNull();
+    expect(ms[8].getAttribute('right')).toBe('end');
+    expect(read(doc, 9)).toContain('RH v1: [C5');
+    expect(play(doc)).toHaveLength(9 + 2); // m3 repeats: 1 2 3 1 2 4 …
+  });
+
+  it('adds a measure in the middle and renumbers the rest', () => {
+    const doc = new MeiDoc(mei);
+    const m6 = doc.measures()[5];
+    applyEdits(doc, [{ op: 'add_measure', measure: 6, side: 'before' }]);
+    const ms = doc.measures();
+    expect(ms[5].getAttribute('n')).toBe('6');
+    expect(m6.getAttribute('n')).toBe('7');
+    expect(idOf(ms[6])).toBe(idOf(m6));
+    play(doc);
+  });
+});

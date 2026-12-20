@@ -22,6 +22,7 @@ import {
   type Dur,
 } from '../lib/music/edit';
 import { idOf, MeiDoc } from '../lib/music/mei';
+import { insertMeasure, rewriteStaff, setClef, setMeter, settleMetcon } from '../lib/music/structure';
 import { jumpOf, type Jump } from '../lib/music/unfold';
 import { findMeasure, parsePitch, pitchName } from './musicText';
 
@@ -64,7 +65,11 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - text {id, text}: change the words of a chord name, dynamic, direction or tempo mark
 - repeat {measure, side: "start"|"end", on}: repeat barline
 - jump {measure, kind: "segno"|"coda"|"tocoda"|"ds"|"dc"|"fine", on}: D.S./Coda marks (segno, coda at the start of the measure; To Coda, D.S., D.C., Fine at its end)
-- remove_voice {measure, staff: 1|2, voice: 2…}: delete a whole extra voice in one staff of one measure`;
+- remove_voice {measure, staff: 1|2, voice: 2…}: delete a whole extra voice in one staff of one measure
+- rewrite {measure, staff: 1|2, text}: write one staff of a measure out again when it is too garbled to fix note by note. All its voices become one voice with exactly these events, which must fill the bar: "D5/8 E5/16 F5/16 G5/8. A5/16 [Bb3 F4]/2 r/4 A5/8~ C6/4" (sounding pitch/duration, dots after the duration, [..] a chord, ~ tie to the same pitch in the next event, r rest, s invisible space, R alone = whole-bar rest). Beams by beat and accidentals are added automatically; marks on the old notes go, ties from the previous measure stay
+- meter {measure, text: "2/4"}: time signature from this measure on (set it back on the measure after a one-bar change)
+- clef {measure, staff, kind: "G"|"F"}: clef of a staff from this measure on (removes a wrong clef change there)
+- add_measure {measure, side: "after"|"before"}: add an empty measure (whole-bar rests) next to this one, for a measure the recogniser left out; later measures are renumbered. Fill it with rewrite`;
 
 const ACCID: Record<string, 's' | 'f' | 'n' | null> = { sharp: 's', '#': 's', flat: 'f', b: 'f', natural: 'n', none: null };
 const DURS = ['1', '2', '4', '8', '16', '32'];
@@ -231,6 +236,34 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       if (has !== want) toggleJump(doc, mid, kind);
       return `m${m.getAttribute('n')}: ${kind} ${want ? 'on' : 'off'}`;
     }
+    case 'rewrite': {
+      const mid = measureId(doc, o);
+      const staff = Number(o.staff ?? 0);
+      if (!staff) throw new Error('rewrite: needs staff (1 = RH, 2 = LH)');
+      const m = doc.el(mid)!;
+      const ids = rewriteStaff(doc, m, staff, o.text ?? '');
+      return `m${m.getAttribute('n')} staff ${staff}: rewritten, ${ids.length} events (${ids.join(' ')})`;
+    }
+    case 'meter': {
+      const mid = measureId(doc, o);
+      const t = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(o.text ?? '');
+      if (!t) throw new Error('meter: text like "4/4", "2/4", "6/8"');
+      const m = doc.el(mid)!;
+      return `m${m.getAttribute('n')}: meter ${setMeter(doc, m, Number(t[1]), Number(t[2]))}`;
+    }
+    case 'clef': {
+      const mid = measureId(doc, o);
+      const staff = Number(o.staff ?? 0);
+      if (!staff) throw new Error('clef: needs staff');
+      const m = doc.el(mid)!;
+      return `m${m.getAttribute('n')} staff ${staff}: clef ${setClef(doc, m, staff, String(o.kind ?? ''))}`;
+    }
+    case 'add_measure': {
+      const mid = measureId(doc, o);
+      const side = o.side === 'before' ? 'before' : 'after';
+      const m = insertMeasure(doc, doc.el(mid)!, side);
+      return `new measure m${m.getAttribute('n')} (${idOf(m)}) ${side} ${doc.el(mid)!.getAttribute('n')}`;
+    }
     case 'remove_voice': {
       const mid = measureId(doc, o);
       removeLayer(doc, mid, Number(o.staff ?? 1), Number(o.voice ?? 2));
@@ -251,5 +284,7 @@ export function applyEdits(doc: MeiDoc, ops: EditOp[]): string[] {
       throw new Error(`Edit ${i + 1} (${o.op}) failed: ${(e as Error).message}. Nothing was saved.`);
     }
   });
+  settleMetcon(doc);
+  doc.reindex();
   return out;
 }
