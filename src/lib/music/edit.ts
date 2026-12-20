@@ -572,6 +572,25 @@ function singableFrom(doc: MeiDoc, id: string): Element[] {
   return start < 0 ? [] : events.slice(start);
 }
 
+/** The first note in this measure and staff that can take a syllable (no rests, no tied-over notes). */
+export function firstSingableIn(doc: MeiDoc, measure: Element, staffN: number): string | null {
+  const tieEnds = doc.tieEnds();
+  for (const st of Array.from(measure.children)) {
+    if (st.localName !== 'staff' || Number(st.getAttribute('n') ?? 1) !== staffN) continue;
+    for (const ly of Array.from(st.children)) {
+      if (ly.localName !== 'layer') continue;
+      for (const n of doc.all('note', ly)) {
+        const ev = doc.eventOf(n);
+        if (n.getAttribute('grace') || ev.getAttribute('grace')) continue;
+        const notes = ev.localName === 'chord' ? doc.chordNotes(ev) : [n];
+        if (notes.every((x) => doc.isTieEnd(x, tieEnds))) continue;
+        return idOf(notes[0]);
+      }
+    }
+  }
+  return null;
+}
+
 /** 貼上歌詞: one syllable per note from the selected note on, in verse `n`. */
 export function fillLyrics(doc: MeiDoc, id: string, n: number, syllables: string[]): EditResult {
   const hosts = singableFrom(doc, id).slice(0, syllables.length);
@@ -579,6 +598,11 @@ export function fillLyrics(doc: MeiDoc, id: string, n: number, syllables: string
   return new Editor(doc).run('貼上歌詞', hosts, () => {
     hosts.forEach((host, i) => {
       const verse = Array.from(host.children).find((c) => c.localName === 'verse' && (c.getAttribute('n') ?? '1') === String(n));
+      // An empty syllable leaves this note without words in this verse.
+      if (!syllables[i]) {
+        verse?.parentNode?.removeChild(verse);
+        return;
+      }
       const v = verse ?? host.appendChild(doc.create('verse', { n }));
       while (v.firstChild) v.removeChild(v.firstChild);
       const syl = doc.create('syl');

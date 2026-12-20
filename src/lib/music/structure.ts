@@ -468,6 +468,49 @@ export function insertMeasure(doc: MeiDoc, measure: Element, where: 'after' | 'b
   return m;
 }
 
+// ---- endings --------------------------------------------------------------------
+
+/** Put an element's children where it stands, and drop it. */
+function unwrap(el: Element) {
+  while (el.firstChild) el.parentNode!.insertBefore(el.firstChild, el);
+  el.parentNode!.removeChild(el);
+}
+
+/**
+ * 1./2. endings: measures `first`…`last` become one ending numbered `n`
+ * ("1", "2", "1,2"). Endings already on any of those measures are taken
+ * apart first, so a wrong one can be replaced; with `n` empty that is all.
+ * Measures sit in nested sections after import; they are laid out flat in
+ * the score's section so the ending can hold the run (the view rebuilds its
+ * own sections for playing anyway, see withExpansion).
+ */
+export function setEnding(doc: MeiDoc, first: Element, last: Element, n: string): string {
+  const ms = doc.measures();
+  const a = ms.indexOf(first);
+  const b = ms.indexOf(last);
+  if (a < 0 || b < a) throw new Error('the last measure of an ending cannot come before its first');
+  const span = ms.slice(a, b + 1);
+  for (const e of new Set(span.map((m) => closest(m, 'ending')).filter((e): e is Element => !!e))) unwrap(e);
+  const label = (n.match(/\d+/g) ?? []).join(',');
+  if (label) {
+    const score = doc.all('score')[0];
+    const top = score && Array.from(score.children).find((c) => c.localName === 'section');
+    if (!top) throw new Error('this score has no section to put an ending in');
+    for (const s of doc.all('section', top)) if (s !== top && !closest(s, 'ending')) unwrap(s);
+    if (span.some((m) => m.parentElement !== top)) throw new Error('these measures run into another ending');
+    // A first ending closes with a hook; a later one usually stays open.
+    const ending = doc.create('ending', { n: label, lendsym: label.split(',').includes('1') ? 'angledown' : 'none' });
+    top.insertBefore(ending, first);
+    for (let x: Element | null = first; x; ) {
+      const next: Element | null = x === last ? null : x.nextElementSibling;
+      ending.appendChild(x);
+      x = next;
+    }
+  }
+  doc.reindex();
+  return label ? `${label}.` : 'none';
+}
+
 // ---- metcon --------------------------------------------------------------------
 
 function layerQuarters(layer: Element): number | null {
