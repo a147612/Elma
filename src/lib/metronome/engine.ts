@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { playbackSession } from '../audioSession';
+import { keepAwake, letSleep } from '../wakeLock';
 import { clampBpm, pulsePosition, rampedBpm, type BeatNote, type Ramp } from './meter';
 import { clickFrequencies, soundBuffer, type Level, type SoundId } from './sounds';
 
@@ -68,7 +69,6 @@ let raf = 0;
 let pulse = 0;
 let nextTime = 0;
 let queue: (Tick & { time: number })[] = [];
-let wakeLock: { release(): Promise<void> } | null = null;
 /** Clicks just played or about to be, in performance.now() time: score following ignores them. */
 let clicks: { at: number; freqs: number[] }[] = [];
 
@@ -82,27 +82,9 @@ function audio(): AudioContext {
   return ctx;
 }
 
-
-async function keepAwake(on: boolean) {
-  try {
-    if (on && !wakeLock && document.visibilityState === 'visible') {
-      wakeLock = await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null;
-    } else if (!on && wakeLock) {
-      await wakeLock.release();
-      wakeLock = null;
-    }
-  } catch {
-    wakeLock = null;
-  }
-}
-
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.playing) {
-      wakeLock = null;
-      void keepAwake(true);
-      void ctx?.resume();
-    }
+    if (document.visibilityState === 'visible' && state.playing) void ctx?.resume();
   });
 }
 
@@ -163,6 +145,7 @@ export const metronome = {
 
   /** Start (or restart) with a config. Call from a tap so audio may start. */
   start(config: MetroConfig, source: MetroSource) {
+    keepAwake('metronome'); // inside the tap (iOS)
     playbackSession();
     const a = audio();
     void a.resume();
@@ -181,7 +164,6 @@ export const metronome = {
     timer = setInterval(schedule, INTERVAL);
     schedule();
     raf = requestAnimationFrame(draw);
-    void keepAwake(true);
   },
 
   stop() {
@@ -193,7 +175,7 @@ export const metronome = {
     state = { ...state, playing: false, bpm: state.config.bpm };
     emit();
     emitTick();
-    void keepAwake(false);
+    letSleep('metronome');
   },
 
   /** Change settings; a running metronome picks them up from the next click. */

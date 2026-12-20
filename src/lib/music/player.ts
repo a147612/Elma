@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { playbackSession } from '../audioSession';
 import { allNotesOff, midiAccess, midiOutput } from '../follow/midi';
 import { getSettings } from '../settings';
+import { keepAwake, letSleep } from '../wakeLock';
 import { Piano, type Voice } from './piano';
 import { measureAt, type Schedule } from './schedule';
 
@@ -29,7 +30,14 @@ let state: PlayerState = { status: 'idle', scoreId: null, pct: 1, at: 0, loading
 const subs = new Set<() => void>();
 function set(p: Partial<PlayerState>) {
   state = { ...state, ...p };
+  syncAwake();
   subs.forEach((fn) => fn());
+}
+
+/** The screen stays on while the samples load and while it plays. */
+function syncAwake() {
+  if (state.status === 'playing' || state.status === 'loading') keepAwake('play');
+  else letSleep('play');
 }
 
 let ctx: AudioContext | null = null;
@@ -42,7 +50,6 @@ let next = 0; // index of the next note to schedule
 let ctx0 = 0;
 let t0 = 0;
 let endAt = Infinity;
-let wakeLock: { release(): Promise<void> } | null = null;
 let onEnd: (() => void) | null = null;
 
 // 設定 ›「用電鋼琴發聲」: notes go to the MIDI piano instead of the samples.
@@ -168,8 +175,6 @@ function stopVoices(release = 0.05) {
 function halt() {
   if (timer) clearInterval(timer);
   timer = null;
-  void wakeLock?.release().catch(() => {});
-  wakeLock = null;
 }
 
 /** Where playback is now, in score seconds. */
@@ -205,9 +210,15 @@ export const player = {
 
   /** Must be called from a tap (browsers only start audio after one). */
   async play(scoreId: string, from?: number, opts: { until?: number; onEnd?: () => void } = {}) {
+    // Ask for the screen lock inside the tap: iOS refuses the first one after
+    // an await (the piano samples can take seconds to load).
+    keepAwake('play');
     const c = audio();
     void c.resume();
-    if (!schedule || state.scoreId !== scoreId) throw new Error('樂譜還沒準備好');
+    if (!schedule || state.scoreId !== scoreId) {
+      syncAwake();
+      throw new Error('樂譜還沒準備好');
+    }
     onEnd = opts.onEnd ?? null;
     endAt = opts.until ?? Infinity;
     const at = from ?? (state.status === 'paused' || state.status === 'idle' ? state.at : position());
@@ -276,12 +287,6 @@ function begin(at: number) {
   set({ status: 'playing', at });
   if (!timer) timer = setInterval(tick, INTERVAL);
   tick();
-  const nav = navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } };
-  if (!wakeLock && nav.wakeLock)
-    nav.wakeLock
-      .request('screen')
-      .then((l) => (wakeLock = l))
-      .catch(() => {});
 }
 
 export function usePlayer(): PlayerState {
