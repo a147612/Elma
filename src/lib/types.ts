@@ -213,7 +213,7 @@ export type Category = SyncFields & {
   coverId?: string | null;
   /**
    * The picture the cover was cut from (long side at most 2000 px), kept so
-   * 調整範圍 can start from it again. Covers made before v0.8.6 have none:
+   * 調整範圍 can start from it again. Covers made before v0.8.7 have none:
    * their 960 × 540 cover is the original then.
    */
   coverSrcId?: string | null;
