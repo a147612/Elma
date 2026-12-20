@@ -151,9 +151,13 @@ def put_result(url, result):
         print(f'result uploaded ({len(body)} bytes, HTTP {r.status})', flush=True)
 
 
-def recognise(pdf, lang, text=True):
+def recognise(pdf, lang, text=True, photo=False):
     """One Audiveris run. text=False hides the OCR data, so Audiveris skips
-    lyrics, titles and tempo words (its text step can crash on odd marks)."""
+    lyrics, titles and tempo words (its text step can crash on odd marks).
+    photo=True for pages photo.py prepared: there the left edges of the
+    systems never line up exactly, and Audiveris takes a system that starts
+    a little further right for the start of a new piece ("indentation"),
+    splits the page there and can lose the systems after the split."""
     stem = os.path.splitext(os.path.basename(pdf))[0]
     out = os.path.join(WORK, ('out-' if text else 'out-notext-') + stem)
     os.makedirs(out, exist_ok=True)
@@ -170,6 +174,8 @@ def recognise(pdf, lang, text=True):
         # (MetronomeInter.recognizeNote) when fewer than 5 come back; asking
         # for only the best guess avoids the crash and loses nothing.
         '-constant', 'org.audiveris.omr.sig.inter.MetronomeInter.maxEvaluationRank=1',
+        # In interlines; the default is a few, a photo's own wobble.
+        *(['-constant', 'org.audiveris.omr.sheet.SystemManager.minIndentation=20'] if photo else []),
         '--', pdf,
     ]
     print('running:', ' '.join(cmd[:-1]), '<score.pdf>', flush=True)
@@ -230,13 +236,13 @@ def merge_pieces(files, renumber=False):
     return files, None
 
 
-def recognise_best(pdf, lang):
+def recognise_best(pdf, lang, photo=False):
     """Try with text first; if that yields nothing, try again without it."""
-    files, log, code, secs, sheets = recognise(pdf, lang)
+    files, log, code, secs, sheets = recognise(pdf, lang, photo=photo)
     if files:
         return files, log, code, secs, False
     print('no result with text recognition; trying again without it', flush=True)
-    files2, log2, code2, secs2, _ = recognise(pdf, lang, text=False)
+    files2, log2, code2, secs2, _ = recognise(pdf, lang, text=False, photo=photo)
     if files2:
         return files2, log2, code2, secs + secs2, True
     return files, log, code, secs + secs2, False
@@ -247,7 +253,7 @@ def recognise_all(pdf, lang):
     (fixup.py), then the pieces put together (merge.py)."""
     started = time.time()
     src, photo = prepare_photos(pdf)
-    files, log, code, _, textless = recognise_best(src, lang)
+    files, log, code, _, textless = recognise_best(src, lang, photo=src != pdf)
     if not files and src != pdf:
         print('nothing recognised from the prepared photos; trying the pages as they are', flush=True)
         files, log, code, _, textless = recognise_best(pdf, lang)
