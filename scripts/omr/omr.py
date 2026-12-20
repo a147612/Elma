@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Recognise a score with Audiveris and hand the MusicXML back to エルマ.
 
-Runs inside the "OMR" GitHub Actions workflow.
+Runs inside the "OMR" GitHub Actions workflow. Photographed pages are
+prepared first (photo.py); after Audiveris, fixup.py reads lyrics and chord
+names again and merge.py puts a score Audiveris cut into pieces back into
+one piano part.
 
   omr.py job       read the dispatch inputs, fetch the PDF from its signed
                    link (or page photos: one link per line), recognise it,
@@ -87,10 +90,13 @@ def fetch_score(src, pdf):
         return
     from PIL import Image  # python3-pil, installed by the workflow
 
+    from PIL import ImageOps
+
     pages = []
     for path in parts:
         im = Image.open(path)
         im.load()
+        im = ImageOps.exif_transpose(im)  # phone photos: turn upright
         if im.mode != 'L':
             im = im.convert('RGB')
         pages.append(im)
@@ -148,7 +154,8 @@ def put_result(url, result):
 def recognise(pdf, lang, text=True):
     """One Audiveris run. text=False hides the OCR data, so Audiveris skips
     lyrics, titles and tempo words (its text step can crash on odd marks)."""
-    out = os.path.join(WORK, 'out' if text else 'out-notext')
+    stem = os.path.splitext(os.path.basename(pdf))[0]
+    out = os.path.join(WORK, ('out-' if text else 'out-notext-') + stem)
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ)
     if not text:
@@ -175,6 +182,52 @@ def recognise(pdf, lang, text=True):
     return files, log, proc.returncode, round(time.time() - started), sheets
 
 
+def prepare_photos(pdf):
+    """Photographed pages → pages Audiveris reads well (photo.py: light
+    flattened, staves straightened, slant undone, staff lines ~22 px apart),
+    as one multi-page TIFF. Returns (file to recognise, summary); a vector
+    PDF, a clean scan or any failure gives back the PDF unchanged."""
+    try:
+        import photo  # scripts/omr/photo.py; needs OpenCV (installed by the workflow)
+        if photo.cv2 is None:
+            return pdf, {'skipped': 'no OpenCV'}
+        started = time.time()
+        pages, info = photo.run([pdf], os.path.join(WORK, 'photo'))
+        if not pages:
+            print('photos: left as they are', json.dumps(info), flush=True)
+            return pdf, info
+        from PIL import Image
+
+        tif = os.path.join(WORK, 'score.tif')
+        images = [Image.open(p) for p in pages]
+        images[0].save(tif, save_all=True, append_images=images[1:], compression='tiff_lzw', dpi=(300, 300))
+        info['secs'] = round(time.time() - started)
+        print('photos: prepared', json.dumps(info), flush=True)
+        return tif, info
+    except Exception as e:  # noqa: BLE001
+        print(f'photo preparation failed, using the pages as they are: {type(e).__name__}: {e}', flush=True)
+        return pdf, {'error': f'{type(e).__name__}: {e}'[:200]}
+
+
+def merge_pieces(files):
+    """One score from Audiveris' pieces (merge.py): one-staff parts folded
+    back into the piano part, movements joined. Keeps the files on failure."""
+    if not files:
+        return files, None
+    out = os.path.join(os.path.dirname(files[0]), 'score.merged.mxl')
+    try:
+        p = subprocess.run([sys.executable, os.path.join(HERE, 'merge.py'), out, *files],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        text = p.stdout.decode('utf-8', 'replace')
+        print(text[-2000:], flush=True)
+        m = re.search(r'^MERGE (\{.*\})$', text, re.M)
+        if p.returncode == 0 and os.path.exists(out):
+            return [out], json.loads(m.group(1)) if m else {}
+    except Exception as e:  # noqa: BLE001
+        print(f'merge failed: {type(e).__name__}: {e}', flush=True)
+    return files, None
+
+
 def recognise_best(pdf, lang):
     """Try with text first; if that yields nothing, try again without it."""
     files, log, code, secs, sheets = recognise(pdf, lang)
@@ -185,6 +238,21 @@ def recognise_best(pdf, lang):
     if files2:
         return files2, log2, code2, secs + secs2, True
     return files, log, code, secs + secs2, False
+
+
+def recognise_all(pdf, lang):
+    """The whole recognition: photos prepared, Audiveris, the second pass
+    (fixup.py), then the pieces put together (merge.py)."""
+    started = time.time()
+    src, photo = prepare_photos(pdf)
+    files, log, code, _, textless = recognise_best(src, lang)
+    if not files and src != pdf:
+        print('nothing recognised from the prepared photos; trying the pages as they are', flush=True)
+        files, log, code, _, textless = recognise_best(pdf, lang)
+        photo = dict(photo or {}, fallback=True)
+    fixed = post_fix(files)
+    files, merged = merge_pieces(files)
+    return files, log, code, round(time.time() - started), textless, fixed, photo, merged
 
 
 def post_fix(files):
@@ -218,7 +286,9 @@ def note_count(mxl_path):
     with zipfile.ZipFile(mxl_path) as z:
         xml = [n for n in z.namelist() if n.endswith('.xml') and not n.startswith('META-INF')]
         text = z.read(xml[0]).decode('utf-8', 'replace') if xml else ''
-    return text.count('<note'), text.count('<measure'), text.count('<lyric')
+    parts = len(re.findall(r'<part\s+id=', text)) or 1
+    measures = len(re.findall(r'<measure[\s>]', text))
+    return len(re.findall(r'<note[\s>]', text)), measures // parts, text.count('<lyric'), parts
 
 
 def version():
@@ -265,10 +335,12 @@ def main():
         try:
             pdf = os.path.join(WORK, 'score.pdf')
             fetch_score(inputs['src'], pdf)
-            files, log, code, secs, textless = recognise_best(pdf, lang)
-            started = time.time()
-            fixed = post_fix(files)
-            result = build_result(files, log, code, secs + round(time.time() - started), textless, fixed)
+            files, log, code, secs, textless, fixed, photo, merged = recognise_all(pdf, lang)
+            result = build_result(files, log, code, secs, textless, fixed)
+            if photo:
+                result['photo'] = photo
+            if merged:
+                result['merged'] = merged
             if (inputs.get('extra') or '') == 'mei':
                 add_mei(result, files, pdf)
         except Exception as e:  # noqa: BLE001
@@ -277,20 +349,68 @@ def main():
         print('ok' if result.get('ok') else f"failed: {result.get('error')}")
         return
     selftest = os.path.join(HERE, 'selftest.pdf')
-    files, log, code, secs, textless = recognise_best(selftest, 'eng+jpn')
-    result = build_result(files, log, code, secs, textless, post_fix(files))
-    if os.environ.get('MEI_CONVERTER'):
-        add_mei(result, files, selftest)
+    clean = run_selftest(selftest)
+    # The same page as a phone photo: it must come out as one piano part
+    # with the same measures (photo.py, merge.py).
+    snap = run_selftest(make_test_photo(selftest, os.path.join(WORK, 'selftest-photo.pdf')), mei=False)
+    if not snap.get('photo', {}).get('pages'):
+        print('SELFTEST photo: the photo was not prepared')
+        sys.exit(1)
+    want = clean['files'][0]['measures']
+    got = snap['files'][0]
+    if len(snap['files']) != 1 or got['parts'] != 1 or abs(got['measures'] - want) > 1:
+        print(f'SELFTEST photo: expected one part with ~{want} measures')
+        sys.exit(1)
+
+
+def run_selftest(pdf, mei=True):
+    files, log, code, secs, textless, fixed, photo, merged = recognise_all(pdf, 'eng+jpn')
+    result = build_result(files, log, code, secs, textless, fixed)
+    if photo:
+        result['photo'] = photo
+    if merged:
+        result['merged'] = merged
+    if mei and os.environ.get('MEI_CONVERTER'):
+        add_mei(result, files, pdf)
         if 'meiError' in result:
             print('MEI conversion failed:', result['meiError'])
             sys.exit(1)
     summary = {k: v for k, v in result.items() if k not in ('mxl', 'log', 'mei')}
     for path in files:
-        notes, measures, lyrics = note_count(path)
-        summary.setdefault('files', []).append({'name': os.path.basename(path), 'notes': notes, 'measures': measures, 'lyrics': lyrics})
-    print('SELFTEST', json.dumps(summary, ensure_ascii=False))
+        notes, measures, lyrics, parts = note_count(path)
+        summary.setdefault('files', []).append({'name': os.path.basename(path), 'notes': notes, 'measures': measures,
+                                                'lyrics': lyrics, 'parts': parts})
+    print('SELFTEST', os.path.basename(pdf), json.dumps(summary, ensure_ascii=False), flush=True)
     if not result.get('ok'):
         sys.exit(1)
+    return summary
+
+
+def make_test_photo(pdf, out):
+    """The self-test page as a phone would see it: shot at a slant (the top
+    smaller), a little turned, a shadow across it, slightly blurred, kept at
+    the resolution エルマ stores photos at (long side 2600 px), as JPEG in a
+    PDF the way the app sends photos."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    base = os.path.join(WORK, 'selftest-300')
+    subprocess.run(['pdftoppm', '-r', '300', '-gray', '-png', '-singlefile', pdf, base], check=True, timeout=120)
+    g = cv2.imread(base + '.png', cv2.IMREAD_GRAYSCALE).astype(np.float32)
+    h, w = g.shape
+    src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+    dst = np.float32([[w * 0.06, h * 0.02], [w * 0.93, h * 0.035], [w * 0.99, h * 0.99], [w * 0.01, h * 0.975]])
+    g = cv2.warpPerspective(g, cv2.getPerspectiveTransform(src, dst), (w, h), borderValue=255)
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    light = 0.95 - 0.25 * xs / w - 0.3 * np.exp(-(((xs - w * 0.6) / (w * 0.25)) ** 2 + ((ys - h * 0.15) / (h * 0.08)) ** 2))
+    g = cv2.GaussianBlur(g * light, (0, 0), 1.2)
+    s = 2600 / max(h, w)
+    g = cv2.resize(np.clip(g, 0, 255).astype(np.uint8), (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    jpg = os.path.join(WORK, 'selftest-photo.jpg')
+    cv2.imwrite(jpg, g, [cv2.IMWRITE_JPEG_QUALITY, 86])
+    Image.open(jpg).convert('RGB').save(out, 'PDF', resolution=300.0)
+    return out
 
 
 if __name__ == '__main__':
