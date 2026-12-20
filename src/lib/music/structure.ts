@@ -468,6 +468,47 @@ export function insertMeasure(doc: MeiDoc, measure: Element, where: 'after' | 'b
   return m;
 }
 
+// ---- fingering ------------------------------------------------------------------
+
+/**
+ * Printed fingering for one staff of a measure: one token per note or chord
+ * of that staff in order (rests left out, tied-over notes counted), "_" for
+ * none, e.g. "1 _ 3 5". Fingering already there for that staff goes first, so
+ * writing a measure again replaces it. Stored as Verovio imports MusicXML
+ * fingering (<fing>), above the right hand and below the left.
+ */
+export function setFingering(doc: MeiDoc, measure: Element, staffN: number, text: string): number {
+  const staff = staffEl(measure, staffN);
+  const events: Element[] = [];
+  for (const ly of Array.from(staff?.children ?? []).filter((c) => c.localName === 'layer')) {
+    for (const x of Array.from(ly.getElementsByTagName('*'))) {
+      if (x.localName !== 'note' || x.getAttribute('grace')) continue;
+      const ev = doc.eventOf(x);
+      if (ev.getAttribute('grace') || events.includes(ev)) continue;
+      events.push(ev);
+    }
+  }
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length !== events.length) {
+    throw new Error(`m${measure.getAttribute('n')} staff ${staffN} has ${events.length} notes or chords, the text gives ${tokens.length} fingers ("_" for a note without one)`);
+  }
+  const ids = new Set(events.flatMap((e) => [idOf(e), ...(e.localName === 'chord' ? doc.chordNotes(e).map(idOf) : [])]));
+  for (const f of Array.from(measure.children).filter((c) => c.localName === 'fing')) {
+    const start = (f.getAttribute('startid') ?? '').replace(/^#/, '');
+    if (ids.has(start) || Number(f.getAttribute('staff') ?? 0) === staffN) measure.removeChild(f);
+  }
+  let made = 0;
+  tokens.forEach((t, k) => {
+    if (t === '_') return;
+    const f = doc.create('fing', { staff: staffN, startid: `#${idOf(events[k])}`, place: staffN === 1 ? 'above' : 'below' });
+    f.textContent = t;
+    measure.appendChild(f);
+    made++;
+  });
+  doc.reindex();
+  return made;
+}
+
 // ---- endings --------------------------------------------------------------------
 
 /** Put an element's children where it stands, and drop it. */

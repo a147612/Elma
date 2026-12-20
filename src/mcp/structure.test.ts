@@ -280,3 +280,25 @@ describe('rehearsal letters', () => {
     expect(() => applyEdits(doc, [{ op: 'mark', id: idOf(first), kind: 'reh' }])).toThrow(/text like A/);
   });
 });
+
+describe('fingering', () => {
+  it('writes printed fingering per note, replaces it on a second pass, and Verovio draws it', () => {
+    const doc = new MeiDoc(mei);
+    const out = applyEdits(doc, [{ op: 'fingering', measure: 2, staff: 1, text: '1 _ 3 4' }]);
+    expect(out[0]).toBe('m2 staff 1: 3 fingers');
+    const fings = () => doc.all('fing', doc.measures()[1]);
+    expect(fings().map((f) => [f.textContent, f.getAttribute('place')])).toEqual([
+      ['1', 'above'],
+      ['3', 'above'],
+      ['4', 'above'],
+    ]);
+    expect(read(doc, 2)).toContain('fingering "3"');
+    applyEdits(doc, [{ op: 'fingering', measure: 2, staff: 1, text: '2 _ _ 1' }]);
+    expect(fings().map((f) => f.textContent)).toEqual(['2', '1']);
+    applyEdits(doc, [{ op: 'fingering', measure: 2, staff: 2, text: '5 1' }]);
+    expect(fings().map((f) => f.getAttribute('place'))).toEqual(['above', 'above', 'below', 'below']);
+    expect(() => applyEdits(doc, [{ op: 'fingering', measure: 2, staff: 1, text: '1 2' }])).toThrow(/has 4 notes or chords, the text gives 2/);
+    expect(tk.loadData(doc.toString())).toBeTruthy();
+    expect(tk.renderToSVG(1)).toMatch(/class="fing"/);
+  });
+});
