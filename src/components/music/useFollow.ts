@@ -7,6 +7,7 @@ import { registerCollector, Tally } from '../../lib/practice/log';
 import type { Schedule } from '../../lib/music/schedule';
 import { getSettings, useSettings } from '../../lib/settings';
 import type { Hands } from '../../lib/types';
+import { keepAwake, letSleep } from '../../lib/wakeLock';
 
 // 跟彈: listens to the piano (MIDI keys or the microphone) and keeps a
 // Follower in step with the score. The viewer turns pages and highlights
@@ -109,6 +110,9 @@ export function useFollow(p: Params) {
   const start = useCallback(
     async (startNum: number | null) => {
       if (stopInput.current) return;
+      // The screen stays on while it listens. Asked for here, inside the tap:
+      // iOS refuses the first lock after an await (the microphone prompt).
+      keepAwake('follow');
       const q = latest.current;
       const want = getSettings().followInput;
       setInfo({ ...OFF, status: 'starting' });
@@ -162,6 +166,13 @@ export function useFollow(p: Params) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loopKey, p.listen, p.schedule]);
+
+  // Let the screen sleep again once it stops listening (stopped, failed, or left the page).
+  const listening = info.status === 'starting' || info.status === 'on';
+  useEffect(() => {
+    if (!listening) letSleep('follow');
+  }, [listening]);
+  useEffect(() => () => letSleep('follow'), []);
 
   useEffect(() => {
     mic.current?.setSensitivity(settings.micSensitivity);
