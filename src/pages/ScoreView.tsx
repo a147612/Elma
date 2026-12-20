@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AnnotOverlay } from '../components/annot/AnnotOverlay';
 import { AnnotToolbar } from '../components/annot/AnnotToolbar';
@@ -25,7 +25,7 @@ import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
 import { VersionsSection } from '../components/VersionsSection';
-import { MusicViewer } from '../components/music/MusicViewer';
+import { MusicViewer, type ViewPlace } from '../components/music/MusicViewer';
 import { OmrSheet, PlayableChip } from '../components/music/Omr';
 import { useCategories, useScore } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
@@ -58,6 +58,9 @@ export function ScoreView() {
   const score = useScore(id);
   const progress = useLiveQuery(async () => (id ? ((await db.progress.get(id)) ?? null) : null), [id]);
   const navigate = useNavigate();
+  // Where each view was while this score stays open, so switching 樂譜｜原譜 to compare comes
+  // back to the same place. Forgotten on leaving: a score always opens at its start.
+  const place = useMemo<ViewPlace>(() => ({}), [id]);
 
   if (score === undefined || progress === undefined) return <div className="viewer" />;
   if (score === null)
@@ -80,10 +83,11 @@ export function ScoreView() {
         key={score.id}
         score={score}
         progress={progress ?? undefined}
+        place={place}
         onOriginal={hasPages ? () => void updateProgress(score.id, { view: 'original' }) : undefined}
       />
     );
-  return <Viewer key={score.id} score={score} />;
+  return <Viewer key={score.id} score={score} place={place} />;
 }
 
 function useSource(score: Score) {
@@ -170,14 +174,17 @@ export function useSessionTracker(scoreId: string, page: number) {
   }, [scoreId]);
 }
 
-function Viewer({ score }: { score: Score }) {
+function Viewer({ score, place }: { score: Score; place: ViewPlace }) {
   const navigate = useNavigate();
   const { layout, landscape, w: winW } = useLayout();
   const settings = useSettings();
   const { src, error, retry } = useSource(score);
   const total = Math.max(1, src?.kind === 'pdf' ? src.doc.numPages : score.pageCount);
-  // Always opens at page 1: where it was left last time is not kept.
-  const [page, setPage] = useState(1);
+  // Opens at page 1 (or, back from the notation of this score, the page it was on before).
+  const [page, setPage] = useState(() => place.page ?? 1);
+  useEffect(() => {
+    place.page = page;
+  }, [page, place]);
   const [chrome, setChrome] = useState(true);
   const [panel, setPanel] = useState(layout === 'wide');
   const [editing, setEditing] = useState(false);

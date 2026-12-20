@@ -3,13 +3,13 @@ import { EASE, reduced } from '../lib/motion';
 import { Link, useNavigate } from 'react-router';
 import { ScoreThumb } from '../components/ScoreThumb';
 import { openSongMenu, useHold } from '../components/SongMenu';
-import { IconPlay, IconPlus } from '../components/Icons';
+import { IconPlus } from '../components/Icons';
 import { useImport } from '../components/ImportSheet';
 import { useProgressMap, useScores, useSessions } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
 import { dayAndTime, dayKey, homeDate, minutes, relative, zhWeekday } from '../lib/format';
 import { keyLabel } from '../lib/music';
-import type { Progress, Score, Session } from '../lib/types';
+import type { Score, Session } from '../lib/types';
 import { openScore } from '../lib/openScore';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -17,7 +17,7 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Only once each time the app opens: coming back to this tab does not replay it. */
 let drawnIn = false;
 
-/** The progress line grows to where practice stopped, and the week's dots light up left to right. */
+/** The week's dots light up left to right. */
 function useDrawIn(ready: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -25,9 +25,6 @@ function useDrawIn(ready: boolean) {
     drawnIn = true;
     const root = ref.current;
     if (!root || reduced()) return;
-    root.querySelectorAll<HTMLElement>('.hero__bar > div').forEach((bar) =>
-      bar.animate([{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 700, delay: 120, easing: EASE, fill: 'backwards' }),
-    );
     root.querySelectorAll<HTMLElement>('.week__dot').forEach((d, n) =>
       d.animate([{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: 250 + n * 70, fill: 'backwards', easing: EASE }),
     );
@@ -96,30 +93,26 @@ export function Home() {
       <div className="home-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           {cur ? (() => {
-            const pos = placeOf(cur.score, cur.p);
+            const week = weekOf(cur.score.id, sessions ?? [], since);
             return (
-            <Link to={`/score/${cur.score.id}`} className="hero hero--link" aria-label={`繼續練習 ${cur.score.title}，從第 ${pos.at} ${pos.unit}`} onClick={(e) => openScore(e, cur.score.id, navigate)}>
+            <Link to={`/score/${cur.score.id}`} className="hero hero--link" aria-label={`上次練習 ${cur.score.title}，打開琴譜`} onClick={(e) => openScore(e, cur.score.id, navigate)}>
               <Stars />
               <Rings />
               <div className="hero__top">
-                <span>繼續練習</span>
+                <span>上次練習</span>
                 <span>{dayAndTime(cur.p.lastOpenedAt)}</span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <h2>{cur.score.title}</h2>
                 <p>{heroMeta(cur.score)}</p>
               </div>
-              <div className="hero__progress">
-                <div className="hero__bar">
-                  <div style={{ width: `${Math.round((pos.at / Math.max(1, pos.total)) * 100)}%` }} />
+              {week && (
+                <div className="hero__stats">
+                  <span>最近 7 天練了 {week.days} 天</span>
+                  <span>共 {minutes(week.sec)}</span>
                 </div>
-                <span>
-                  {pos.at} / {pos.total} {pos.unit}
-                </span>
-              </div>
-              <span className="hero__primary">
-                <IconPlay size={16} />從第 {pos.at} {pos.unit}繼續
-              </span>
+              )}
+              <span className="hero__primary">打開琴譜</span>
             </Link>
             );
           })() : (
@@ -131,7 +124,7 @@ export function Home() {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <h2>{scores.length ? '挑一首開始練吧' : '放進第一份琴譜'}</h2>
-                <p>{scores.length ? '打開過的曲子會記住你停在哪一頁。' : 'PDF、圖片或直接拍照都可以。'}</p>
+                <p>{scores.length ? '上次練的曲子會放在這裡，一按就打開。' : 'PDF、圖片或直接拍照都可以。'}</p>
               </div>
               <div className="hero__actions">
                 {scores.length ? (
@@ -148,7 +141,8 @@ export function Home() {
             </section>
           )}
 
-          {recent.length > 0 && (
+          {/* The card above is the latest one: the list starts from the one before it. */}
+          {recent.length > 1 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="section-head">
                 <h2 className="section-title">最近開啟</h2>
@@ -157,7 +151,7 @@ export function Home() {
                 </Link>
               </div>
               <div className="recents">
-                {recent.slice(0, recentCount).map(({ score, p }) => (
+                {recent.slice(1, 1 + recentCount).map(({ score, p }) => (
                   <RecentCard key={score.id} score={score} when={relative(p.lastOpenedAt)} />
                 ))}
               </div>
@@ -171,14 +165,11 @@ export function Home() {
   );
 }
 
-/**
- * Where the score opens: always its first measure (playable score) or first page.
- * Where practice stopped is no longer kept; this card waits for its new design.
- */
-function placeOf(s: Score, p: Progress): { at: number; total: number; unit: string } {
-  const music = !!s.music && (p.view !== 'original' || !s.files.length);
-  if (music) return { at: 1, total: Math.max(1, s.music!.measures ?? 1), unit: '小節' };
-  return { at: 1, total: Math.max(1, s.pageCount), unit: '頁' };
+/** This score's practice in the last 7 days (today and the 6 before): on how many days, and how long. */
+function weekOf(scoreId: string, sessions: Session[], since: number): { days: number; sec: number } | null {
+  const mine = sessions.filter((s) => s.scoreId === scoreId && s.startedAt >= since && s.durationSec > 0);
+  if (!mine.length) return null;
+  return { days: new Set(mine.map((s) => dayKey(s.startedAt))).size, sec: mine.reduce((a, s) => a + s.durationSec, 0) };
 }
 
 function heroMeta(s: Score) {

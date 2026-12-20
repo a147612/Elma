@@ -125,7 +125,7 @@ export function DriveBackupSheet({ onClose, onChange }: { onClose: () => void; o
       ) : !s.connected || s.reconnect ? (
         <>
           <p style={{ margin: 0, lineHeight: 1.75, fontSize: 14 }}>
-            連接之後，エルマ每天會在雲端自動把整個琴譜庫備份到你的 Google 雲端硬碟「エルマ 備份」資料夾：原譜、可播放樂譜、標記、分類、閱讀進度和練習日記。不用開著 App，有變動才會備份。
+            連接之後，エルマ每天會在雲端自動把整個琴譜庫備份到你的 Google 雲端硬碟「エルマ 備份」資料夾：原譜、可播放樂譜、標記、分類、每首的設定和練習日記。不用開著 App，有變動才會備份。
           </p>
           {s.reconnect && <p className="form-error">Google 的連線失效了，請重新連接。{s.email ? `（${s.email}）` : ''}</p>}
           <button className="btn btn--primary btn--block" onClick={connect} disabled={!!busy}>
@@ -217,7 +217,7 @@ function describe(r: RestoreResult['restored'] | undefined): string {
   const parts: string[] = [];
   if (r.scores) parts.push(`${r.scores} 份琴譜`);
   if (r.categories) parts.push(`${r.categories} 個分類`);
-  if (r.other) parts.push(`${r.other} 筆標記、進度或日記`);
+  if (r.other) parts.push(`${r.other} 筆標記、設定或日記`);
   return parts.length ? parts.join('、') : '沒有需要還原的';
 }
 
@@ -297,7 +297,7 @@ function RestoreSheet({ backup, onClose, onBack, onDone }: { backup: DriveBackup
       <p className="form-caption" style={{ margin: 0 }}>
         {mode === 'missing'
           ? '把這份備份之後刪掉的琴譜、分類和標記找回來，其他東西都不動。'
-          : '琴譜資料、標記、分類和進度都改回這份備份的樣子。之後新增的琴譜和標記會留著。'}
+          : '琴譜資料、標記、分類和每首的設定都改回這份備份的樣子。之後新增的琴譜和標記會留著。'}
       </p>
       <div className="form-group" style={{ flex: 'none' }}>
         <div className="settings-row">
