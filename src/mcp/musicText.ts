@@ -1,4 +1,5 @@
 import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, parseKeySig } from '../lib/music/mei';
+import { articsOf } from '../lib/music/structure';
 import { jumpOf, playOrder } from '../lib/music/unfold';
 
 // The playable score as text Claude can read and point at: one block per
@@ -60,15 +61,20 @@ function noteText(c: Ctx, note: Element): string {
   return `${pitchName(c.doc, note)}${tie}${hasType(note, HIDDEN) ? '(hidden)' : ''}`;
 }
 
+/** "·ten", "·stacc·acc" for the articulations on a note or chord. */
+function articText(el: Element): string {
+  return articsOf(el).map((a) => `·${a}`).join('');
+}
+
 function eventText(c: Ctx, el: Element): string | null {
   const id = idOf(el);
   const grace = el.getAttribute('grace') ? 'grace ' : '';
   switch (el.localName) {
     case 'note':
-      return `${grace}${noteText(c, el)}/${durText(el)} (${id})${lyricText(c.doc, el)}`;
+      return `${grace}${noteText(c, el)}/${durText(el)}${articText(el)} (${id})${lyricText(c.doc, el)}`;
     case 'chord': {
       const notes = c.doc.chordNotes(el).sort((a, b) => c.doc.midi(a) - c.doc.midi(b));
-      return `${grace}[${notes.map((n) => `${noteText(c, n)} (${idOf(n)})`).join(' ')}]/${durText(el)} (${id})${lyricText(c.doc, el)}`;
+      return `${grace}[${notes.map((n) => `${noteText(c, n)} (${idOf(n)})`).join(' ')}]/${durText(el)}${articText(el)} (${id})${lyricText(c.doc, el)}`;
     }
     case 'rest':
       return `r/${durText(el)} (${id})`;
@@ -226,6 +232,9 @@ export function measuresText(doc: MeiDoc, fromIdx: number, toIdx: number): strin
     const right = m.getAttribute('right');
     if (left === 'rptstart' || left === 'rptboth' || right === 'rptboth') head.push('|: repeat start');
     if (right === 'rptend' || right === 'rptboth') head.push(':| repeat end');
+    if (right === 'dbl') head.push('‖ double bar at end');
+    if (right === 'end') head.push('final bar');
+    if (right === 'dashed' || right === 'dotted') head.push(`${right} bar at end`);
     // Verovio marks every bar whose notes do not fill the meter metcon="false";
     // only a short first bar is a real pickup, elsewhere it is a misread rhythm.
     const pickup = i === 0 && m.getAttribute('metcon') === 'false';

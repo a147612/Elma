@@ -23,7 +23,7 @@ import {
   type Dur,
 } from '../lib/music/edit';
 import { idOf, MeiDoc } from '../lib/music/mei';
-import { insertMeasure, rewriteStaff, setClef, setEnding, setFingering, setKey, setMeter, settleMetcon } from '../lib/music/structure';
+import { insertMeasure, rewriteStaff, setArtic, setBarline, setClef, setEnding, setFingering, setKey, setMeter, setSlur, settleMetcon } from '../lib/music/structure';
 import { jumpOf, type Jump } from '../lib/music/unfold';
 import { findMeasure, parsePitch, pitchName } from './musicText';
 
@@ -49,6 +49,7 @@ export type EditOp = {
   dir?: string;
   staff?: number;
   voice?: number;
+  to?: string;
 };
 
 export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (notes, chords, rests, marks, measures).
@@ -67,11 +68,14 @@ export const EDIT_OPS_DOC = `Each edit is {op, …}. Ids come from read_music (n
 - repeat {measure, side: "start"|"end", on}: repeat barline
 - jump {measure, kind: "segno"|"coda"|"tocoda"|"ds"|"dc"|"fine", on}: D.S./Coda marks (segno, coda at the start of the measure; To Coda, D.S., D.C., Fine at its end)
 - remove_voice {measure, staff: 1|2, voice: 2…}: delete a whole extra voice in one staff of one measure
-- rewrite {measure, staff: 1|2, text}: write one staff of a measure out again when it is too garbled to fix note by note. All its voices become one voice with exactly these events, which must fill the bar: "D5/8 E5/16 F5/16 G5/8. A5/16 [Bb3 F4]/2 r/4 A5/8~ C6/4" (sounding pitch/duration, dots after the duration, [..] a chord, ~ tie to the same pitch in the next event, r rest, s invisible space, R alone = whole-bar rest). Beams by beat and accidentals are added automatically; marks on the old notes go, ties from the previous measure stay
+- rewrite {measure, staff: 1|2, text}: write one staff of a measure out again when it is too garbled to fix note by note. All its voices are replaced by exactly these events, which must fill the bar: "D5/8 E5/16 F5/16 G5/8. A5/16 [Bb3 F4]/2 r/4 A5/8~ C6/4" (sounding pitch/duration, dots after the duration, [..] a chord, ~ tie to the same pitch in the next event, r rest, s invisible space, R alone = whole-bar rest). Two voices in one staff (stems up and down): separate them with "|", upper voice first, each filling the bar: "r/4 r/8 C4/8~ C4/4. C4/8~ | G3/1~"; a ~ ties to the same voice in the next measure, so write that measure first. Beams by beat and accidentals are added automatically; marks on the old notes go, ties from the previous measure stay
 - meter {measure, text: "2/4"}: time signature from this measure on (set it back on the measure after a one-bar change)
 - clef {measure, staff, kind: "G"|"F"}: clef of a staff from this measure on (removes a wrong clef change there)
 - key {measure, text: "1b"|"2#"|"0"}: key signature of both staves from this measure on (removes a wrong key change there, e.g. one staff read without its flat); the notes after it sound in that key
 - fingering {measure, staff: 1|2, text: "4 3 _ 1 2"}: printed fingering for one staff of a measure, one token per note or chord in read_music order (rests left out, tied-over notes counted), "_" for none; replaces the fingering already on that staff there
+- slur {id, to}: a slur (phrase arc) from this note or chord to a later one on the same staff, also across barlines (a tie between two notes of the same pitch is "tie", not a slur). {id, on: false} takes away the slur that starts there; delete {id of the slur} works too
+- artic {id, kind: "stacc"|"ten"|"acc"|"marc"|"stacciss", on?}: staccato dot, tenuto line, accent, marcato on a note or chord (on: false takes it off)
+- barline {measure, kind: "double"|"end"|"single"|"dashed"}: the barline at the end of the measure (double bar before a new section, end = final bar); repeat barlines go with repeat
 - ending {measure: 8 or "8-20", text: "1"|"2"|"1,2"|""}: make these measures one 1./2. ending (bracket) with that number, replacing endings on them; text "" takes the endings off those measures. Play order follows (a repeat end goes in the last measure of the 1. ending)
 - add_measure {measure, side: "after"|"before"}: add an empty measure (whole-bar rests) next to this one, for a measure the recogniser left out; later measures are renumbered. Fill it with rewrite`;
 
@@ -289,6 +293,21 @@ export function applyEdit(doc: MeiDoc, o: EditOp): string {
       if (!staff) throw new Error('fingering: needs staff (1 = RH, 2 = LH)');
       const m = doc.el(mid)!;
       return `m${m.getAttribute('n')} staff ${staff}: ${setFingering(doc, m, staff, o.text ?? '')} fingers`;
+    }
+    case 'slur': {
+      const id = needId(o);
+      const r = setSlur(doc, id, o.to ? String(o.to).replace(/^#/, '') : undefined, o.on !== false);
+      return o.on === false ? `${id}: ${r}` : `slur ${id}→${String(o.to).replace(/^#/, '')} (${r})`;
+    }
+    case 'artic': {
+      const id = needId(o);
+      const a = setArtic(doc, id, String(o.kind ?? ''), o.on !== false);
+      return `${id}: ${a} ${o.on === false ? 'off' : 'on'}`;
+    }
+    case 'barline': {
+      const mid = measureId(doc, o);
+      const m = doc.el(mid)!;
+      return `m${m.getAttribute('n')}: ${setBarline(m, String(o.kind ?? ''))} barline`;
     }
     case 'ending': {
       const ref = String(o.measure ?? '').trim();

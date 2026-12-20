@@ -119,7 +119,7 @@ export const TOOLS: Tool[] = [
     name: 'read_music',
     title: 'Read notation',
     description:
-      'Read the recognised notation of a playable score, measure by measure, to check it against the original sheet. Each measure lists, per staff (RH/LH) and voice, its events in order: pitch/duration (sounding pitch; * = accidental printed; ~ = tied to the next note; [..] = chord), each with its id in (), lyrics as 「verse:syllable」, then marks (chord names, dynamics, slurs, pedal, jumps). ⚠ flags a voice whose beats do not add up to the meter. At most 24 measures per call.',
+      'Read the recognised notation of a playable score, measure by measure, to check it against the original sheet. Each measure lists, per staff (RH/LH) and voice, its events in order: pitch/duration (sounding pitch; * = accidental printed; ~ = tied to the next note; [..] = chord; ·ten, ·stacc … = articulation), each with its id in (), lyrics as 「verse:syllable」, then marks (chord names, dynamics, slurs, pedal, jumps). ⚠ flags a voice whose beats do not add up to the meter. At most 24 measures per call.',
     inputSchema: {
       type: 'object',
       properties: { score_id: scoreId, from_measure: { type: ['integer', 'string'], description: 'Measure number to start at (default 1).' }, to_measure: { type: ['integer', 'string'], description: 'Last measure (default from + 11).' } },
@@ -156,7 +156,7 @@ export const TOOLS: Tool[] = [
           items: {
             type: 'object',
             properties: {
-              op: { type: 'string', enum: ['pitch', 'accidental', 'duration', 'delete', 'add_note', 'rest_to_note', 'tie', 'lyric', 'lyrics_from', 'hide', 'show', 'mark', 'text', 'repeat', 'jump', 'remove_voice', 'rewrite', 'meter', 'clef', 'key', 'add_measure', 'ending', 'fingering'] },
+              op: { type: 'string', enum: ['pitch', 'accidental', 'duration', 'delete', 'add_note', 'rest_to_note', 'tie', 'lyric', 'lyrics_from', 'hide', 'show', 'mark', 'text', 'repeat', 'jump', 'remove_voice', 'rewrite', 'meter', 'clef', 'key', 'add_measure', 'ending', 'fingering', 'slur', 'artic', 'barline'] },
               id: { type: 'string' },
               measure: { type: ['integer', 'string'] },
               pitch: { type: 'string' },
@@ -173,6 +173,7 @@ export const TOOLS: Tool[] = [
               dir: { type: 'string' },
               staff: { type: 'integer' },
               voice: { type: 'integer' },
+              to: { type: 'string' },
             },
             required: ['op'],
           },
