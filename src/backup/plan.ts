@@ -103,6 +103,7 @@ export function filesOf(records: Rec[]): FileNeed[] {
       if (typeof d.thumbId === 'string' && d.thumbId) add({ id: d.thumbId, role: 'thumb' }, title, '縮圖', 'image/jpeg');
     } else if (r.kind === 'category') {
       if (typeof d.coverId === 'string' && d.coverId) add({ id: d.coverId, role: 'cover' }, `分類 ${str(d.name)}`, '封面', 'image/jpeg');
+      if (typeof d.coverSrcId === 'string' && d.coverSrcId) add({ id: d.coverSrcId, role: 'cover' }, `分類 ${str(d.name)}`, '封面原圖', 'image/jpeg');
     }
   }
   return [...out.values()];

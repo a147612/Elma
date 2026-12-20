@@ -306,7 +306,7 @@ function PhoneLibrary(p: ViewProps) {
         </div>
         {p.category && (
           <div className="banner">
-            <CategoryCover category={p.category} />
+            <CategoryCover category={p.category} banner />
             <div className="banner__actions">
               <button className="banner__btn" onClick={() => setEditing(p.category)}>
                 編輯分類
@@ -516,7 +516,7 @@ function WideLibrary(p: ViewProps) {
       <div className="lib-wide__main">
         {p.category ? (
           <div className="banner">
-            <CategoryCover category={p.category} />
+            <CategoryCover category={p.category} banner />
             <div className="banner__text">
               <span className="banner__name">{p.category.name}</span>
               <span style={{ fontSize: 13, opacity: 0.9 }}>{counts.get(p.category.id) ?? 0} 首</span>

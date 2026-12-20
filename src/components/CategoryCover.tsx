@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { useBlobUrl } from '../hooks/useBlobUrl';
+import { bannerPosition } from '../lib/coverCrop';
 import type { Category } from '../lib/types';
 
 // Drawn covers (moon over hills) for categories without a picture; colors
@@ -41,12 +43,17 @@ export function DrawnCover({ seed, index }: { seed: string; index?: number }) {
   );
 }
 
-export function CategoryCover({ category, style }: { category: Category; style?: React.CSSProperties }) {
-  const ref = category.coverId ? { id: category.coverId, role: 'cover' as const, mime: 'image/jpeg', size: 0 } : null;
+/** The category's cover. `banner`: a wide banner, showing the band of the cover chosen on 調整封面. */
+export function CategoryCover({ category, style, banner }: { category: Category; style?: React.CSSProperties; banner?: boolean }) {
+  const ref = useMemo(() => (category.coverId ? { id: category.coverId, role: 'cover' as const, mime: 'image/jpeg', size: 0 } : null), [category.coverId]);
   const url = useBlobUrl(ref, category.id, true);
   return (
     <span className="cover" style={style}>
-      {url ? <img src={url} alt="" draggable={false} /> : <DrawnCover seed={category.id} index={category.sortOrder - 1} />}
+      {url ? (
+        <img src={url} alt="" draggable={false} style={banner ? { objectPosition: bannerPosition(category.bannerY) } : undefined} />
+      ) : (
+        <DrawnCover seed={category.id} index={category.sortOrder - 1} />
+      )}
     </span>
   );
 }

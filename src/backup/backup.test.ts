@@ -436,6 +436,16 @@ describe('pure helpers', () => {
     expect(filesOf([{ ...score('a', 'A'), deleted: true }])).toEqual([]);
   });
 
+  it('backs up a category cover and the original it was cut from', () => {
+    const cat = (data: Record<string, unknown>): Rec => ({ kind: 'category', id: 'c', updated_at: 1, deleted: false, data: { name: 'ヨルシカ', sortOrder: 1, ...data } });
+    expect(filesOf([cat({ coverId: 'cv', coverSrcId: 'src', coverCrop: { x: 0.1, y: 0, w: 0.5 }, bannerY: 0.3 })]).map((n) => [n.id, n.name])).toEqual([
+      ['cv', '分類 ヨルシカ · 封面.jpg'],
+      ['src', '分類 ヨルシカ · 封面原圖.jpg'],
+    ]);
+    // Covers from before originals were kept.
+    expect(filesOf([cat({ coverId: 'cv' })]).map((n) => n.id)).toEqual(['cv']);
+  });
+
   it('keeps one backup a day for 30 days, then one a month', () => {
     const now = Date.UTC(2026, 11, 16, 12);
     const list: BackupEntry[] = [];
