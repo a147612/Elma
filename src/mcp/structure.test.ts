@@ -264,3 +264,19 @@ describe('lyrics_from', () => {
     expect(() => applyEdits(doc, [{ op: 'lyrics_from', measure: 2, staff: 1, text: '/ /' }])).toThrow(/no syllables/);
   });
 });
+
+describe('rehearsal letters', () => {
+  it('adds a boxed letter that Verovio draws and read_music lists', () => {
+    const doc = new MeiDoc(mei);
+    const first = doc.all('note', doc.measures()[1])[0];
+    const out = applyEdits(doc, [{ op: 'mark', id: idOf(first), kind: 'reh', text: 'B' }]);
+    expect(out[0]).toMatch(/^added reh/);
+    const reh = doc.all('reh')[0];
+    expect(reh.getAttribute('startid')).toBe(`#${idOf(first)}`);
+    expect(doc.all('rend', reh)[0].getAttribute('rend')).toBe('box');
+    expect(read(doc, 2)).toContain('reh "B"');
+    expect(tk.loadData(doc.toString())).toBeTruthy();
+    expect(tk.renderToSVG(1)).toMatch(/class="reh"/);
+    expect(() => applyEdits(doc, [{ op: 'mark', id: idOf(first), kind: 'reh' }])).toThrow(/text like A/);
+  });
+});
