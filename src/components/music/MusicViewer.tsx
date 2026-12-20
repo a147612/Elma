@@ -1425,7 +1425,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
             ) : tab === 'practice' && !editing && !annotating ? (
               practicePanel('panel')
             ) : (
-              <MusicInfo score={score} annot={annAll} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
+              <MusicInfo score={score} measures={doc?.measures().length} annot={annAll} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
           </aside>
         )}
@@ -1556,7 +1556,7 @@ export function MusicViewer({ score, progress, onOriginal }: { score: Score; pro
   );
 }
 
-function MusicInfo({ score, annot, onEdit, onDownload, onExport, onOriginal, onRerun }: { score: Score; annot: AnnotItem[]; onEdit: () => void; onDownload: () => void; onExport: () => void; onOriginal?: () => void; onRerun?: () => void }) {
+function MusicInfo({ score, measures, annot, onEdit, onDownload, onExport, onOriginal, onRerun }: { score: Score; measures?: number; annot: AnnotItem[]; onEdit: () => void; onDownload: () => void; onExport: () => void; onOriginal?: () => void; onRerun?: () => void }) {
   const cats = useLiveQuery(() => db.categories.toArray(), []) ?? [];
   const names = cats.filter((c) => score.categoryIds.includes(c.id)).map((c) => c.name);
   const rows: [string, React.ReactNode][] = [
@@ -1568,7 +1568,7 @@ function MusicInfo({ score, annot, onEdit, onDownload, onExport, onOriginal, onR
     ['速度', score.tempo && `♩ = ${score.tempo}`],
     ['分類', names.join('、')],
     ['標籤', score.tags.join('、')],
-    ['樂譜', score.music ? `${score.music.measures ?? ''} 小節 · ${musicFrom(score).what}${score.music.fixes ? `，已修 ${score.music.fixes} 處` : ''}` : ''],
+    ['樂譜', score.music ? `${measures ?? score.music.measures ?? ''} 小節 · ${musicFrom(score).what}${score.music.fixes ? `，已修 ${score.music.fixes} 處` : ''}` : ''],
   ];
   return (
     <>

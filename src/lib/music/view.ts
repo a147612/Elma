@@ -1,6 +1,6 @@
 import { noteName } from '../annot/model';
 import type { NoteNames } from '../settings';
-import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, stepIndex } from './mei';
+import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, parseKeySig, stepIndex } from './mei';
 import { withExpansion } from './unfold';
 
 // What Verovio engraves is a copy of the stored score, adjusted for the view:
@@ -38,6 +38,8 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
     } else replaceWithSpace(doc, note);
   }
   if (!o.lyrics) for (const v of doc.all('verse')) v.parentNode?.removeChild(v);
+  showAllStaves(doc);
+  dropRestatedSignatures(doc);
   // A lone "Piano" label only takes room from the first line.
   const labels = doc.all('label').filter((l) => closest(l, 'scoreDef'));
   if (labels.length <= 1) for (const l of [...labels, ...doc.all('labelAbbr')]) l.parentNode?.removeChild(l);
@@ -46,6 +48,84 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   if (o.head) setPrintHead(doc, o.head);
   if (o.measuresPerLine) fixedLines(doc, o.measuresPerLine);
   return doc.toString();
+}
+
+/**
+ * Where Audiveris read a line of piano as separate one-staff parts, it marks the
+ * piano's own staves "not printed" there, and Verovio leaves those measures
+ * blank although they play. エルマ never hides a whole staff.
+ */
+export function showAllStaves(doc: MeiDoc) {
+  for (const st of doc.all('staff')) if (st.getAttribute('visible') === 'false') st.removeAttribute('visible');
+  for (const sd of doc.all('staffDef')) if (sd.getAttribute('visible') === 'false') sd.removeAttribute('visible');
+}
+
+const KEEP_EMPTY = new Set(['xml:id', 'n', 'ppq']);
+
+/**
+ * The key and time signature an original restates at the top of every page
+ * (Audiveris copies them) would be drawn again in the middle of エルマ's own
+ * lines. Only real changes stay.
+ */
+export function dropRestatedSignatures(doc: MeiDoc) {
+  const defs: Element[] = [];
+  const walker = doc.doc.createTreeWalker(doc.doc.documentElement, 1 /* SHOW_ELEMENT */);
+  for (let n = walker.currentNode as Element | null; n; n = walker.nextNode() as Element | null) {
+    if (n.localName === 'scoreDef' || n.localName === 'staffDef') defs.push(n);
+  }
+  const keys = new Map<number, number>(); // staff → fifths, where it differs from `all`
+  const staves = new Set<number>();
+  let all = 0;
+  const keyOf = (n: number) => keys.get(n) ?? all;
+  let meter = '';
+  const changes = new Set<Element>();
+  for (const def of defs) {
+    const inBody = !!closest(def, 'section');
+    const staffN = def.localName === 'staffDef' ? Number(def.getAttribute('n') ?? 0) : 0;
+    if (staffN) staves.add(staffN);
+    const ks = Array.from(def.children).find((c) => c.localName === 'keySig');
+    const sig = def.getAttribute('key.sig') ?? ks?.getAttribute('sig') ?? null;
+    if (sig !== null) {
+      const f = parseKeySig(sig);
+      const same = staffN ? keyOf(staffN) === f : staves.size ? [...staves].every((n) => keyOf(n) === f) : all === f;
+      if (inBody && same) {
+        def.removeAttribute('key.sig');
+        def.removeAttribute('key.mode');
+        if (ks) def.removeChild(ks);
+        changes.add(def);
+      } else if (staffN) keys.set(staffN, f);
+      else {
+        all = f;
+        keys.clear();
+      }
+    }
+    const ms = Array.from(def.children).find((c) => c.localName === 'meterSig');
+    const count = def.getAttribute('meter.count') ?? ms?.getAttribute('count');
+    const unit = def.getAttribute('meter.unit') ?? ms?.getAttribute('unit');
+    if (count && unit) {
+      const m = `${count}/${unit}`;
+      if (inBody && m === meter) {
+        for (const a of ['meter.count', 'meter.unit', 'meter.sym']) def.removeAttribute(a);
+        if (ms) def.removeChild(ms);
+        changes.add(def);
+      } else meter = m;
+    }
+  }
+  // Take away what is left empty, innermost first.
+  for (const def of [...changes].reverse()) {
+    let el: Element | null = def;
+    while (el && el.localName !== 'section' && isEmptyDef(el)) {
+      const parent: Element | null = el.parentElement;
+      parent?.removeChild(el);
+      el = parent;
+    }
+  }
+}
+
+function isEmptyDef(el: Element): boolean {
+  if (!['scoreDef', 'staffDef', 'staffGrp'].includes(el.localName)) return false;
+  if (el.children.length) return false;
+  return Array.from(el.attributes).every((a) => KEEP_EMPTY.has(a.name));
 }
 
 /** Verovio's transpose option for a number of semitones. */
