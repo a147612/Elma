@@ -171,14 +171,14 @@ export function Home() {
   );
 }
 
-/** Where practice stopped: a page, or a measure on a playable score. */
+/**
+ * Where the score opens: always its first measure (playable score) or first page.
+ * Where practice stopped is no longer kept; this card waits for its new design.
+ */
 function placeOf(s: Score, p: Progress): { at: number; total: number; unit: string } {
   const music = !!s.music && (p.view !== 'original' || !s.files.length);
-  if (music) {
-    const total = Math.max(1, s.music!.measures ?? 1);
-    return { at: Math.min(total, (p.lastMeasure ?? 0) + 1), total, unit: '小節' };
-  }
-  return { at: Math.min(Math.max(1, p.lastPage), Math.max(1, s.pageCount)), total: Math.max(1, s.pageCount), unit: '頁' };
+  if (music) return { at: 1, total: Math.max(1, s.music!.measures ?? 1), unit: '小節' };
+  return { at: 1, total: Math.max(1, s.pageCount), unit: '頁' };
 }
 
 function heroMeta(s: Score) {

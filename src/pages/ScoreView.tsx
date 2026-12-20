@@ -34,7 +34,7 @@ import { db } from '../lib/db';
 import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
-import { addSession, markOpened, savePage, updateProgress, updateScore } from '../lib/repo';
+import { addSession, markOpened, updateProgress, updateScore } from '../lib/repo';
 import { collectPractice, onFlushRequest } from '../lib/practice/log';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
@@ -176,7 +176,8 @@ function Viewer({ score }: { score: Score }) {
   const settings = useSettings();
   const { src, error, retry } = useSource(score);
   const total = Math.max(1, src?.kind === 'pdf' ? src.doc.numPages : score.pageCount);
-  const [page, setPage] = useState<number | null>(null);
+  // Always opens at page 1: where it was left last time is not kept.
+  const [page, setPage] = useState(1);
   const [chrome, setChrome] = useState(true);
   const [panel, setPanel] = useState(layout === 'wide');
   const [editing, setEditing] = useState(false);
@@ -216,30 +217,14 @@ function Viewer({ score }: { score: Score }) {
   const mode: Mode = phoneLandscape ? 'scroll' : canSpread && settings.spread === 'auto' ? 'spread' : 'single';
   const step = mode === 'spread' ? 2 : 1;
 
-  // Open where we left off.
   useEffect(() => {
-    let alive = true;
-    void db.progress.get(score.id).then((p) => {
-      if (!alive) return;
-      setPage(Math.min(Math.max(1, p?.lastPage ?? 1), Math.max(1, score.pageCount)));
-      void markOpened(score.id);
-    });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void markOpened(score.id);
   }, [score.id]);
 
-  const cur = page ?? 1;
+  const cur = page;
   // In a spread the left page is always odd: 1–2, 3–4, …
   const left = mode === 'spread' ? cur - ((cur - 1) % 2) : cur;
   useSessionTracker(score.id, cur);
-
-  useEffect(() => {
-    if (page === null) return;
-    const t = setTimeout(() => void savePage(score.id, page), 600);
-    return () => clearTimeout(t);
-  }, [page, score.id]);
 
   // Turning pages: the page follows the finger, and taps, keys and pedals slide it.
   const pager = usePageTurn({
@@ -247,7 +232,7 @@ function Viewer({ score }: { score: Score }) {
     total,
     step,
     onTurn: useCallback((n: number) => setPage(n), []),
-    enabled: mode !== 'scroll' && page !== null && !!src,
+    enabled: mode !== 'scroll' && !!src,
     blocked: () => annotating && penRecentlyActive(),
   });
   const go = (delta: 1 | -1) => pager.turn(delta);
@@ -339,7 +324,7 @@ function Viewer({ score }: { score: Score }) {
   };
   const onScroll = () => {
     const el = stageRef.current;
-    // Ignore scroll events until we have jumped to the saved page.
+    // Ignore scroll events until the page being read is in place (after turning the phone on its side).
     if (!el || !scrolledInitially.current) return;
     const mid = el.getBoundingClientRect().top + el.clientHeight / 3;
     let best = cur;
@@ -360,7 +345,7 @@ function Viewer({ score }: { score: Score }) {
   }, [cur, mode]);
   const scrolledInitially = useRef(false);
   useEffect(() => {
-    if (mode === 'scroll' && src && page && stage.w && !scrolledInitially.current) {
+    if (mode === 'scroll' && src && stage.w && !scrolledInitially.current) {
       const el = stageRef.current?.querySelector(`[data-page="${page}"]`);
       if (el) {
         scrolledInitially.current = true;
@@ -500,7 +485,7 @@ function Viewer({ score }: { score: Score }) {
                 </Link>
               </div>
             </div>
-          ) : !src || !stage.w || page === null ? (
+          ) : !src || !stage.w ? (
             mode === 'scroll' ? (
               <div className="sub" style={{ fontSize: 14 }}>
                 {score.source === 'pdf' ? '打開琴譜中…' : ''}

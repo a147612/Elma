@@ -71,7 +71,7 @@ describe('filters', () => {
   });
   it('filters by last practiced', () => {
     const now = Date.now();
-    const p = (t: number) => ({ id: s.id, lastOpenedAt: t, lastPage: 1, openCount: 1, updatedAt: 0, deleted: 0, dirty: 0 }) as Progress;
+    const p = (t: number) => ({ id: s.id, lastOpenedAt: t, openCount: 1, updatedAt: 0, deleted: 0, dirty: 0 }) as Progress;
     expect(matches(s, { ...emptyFilters(), lastPlayed: ['never'] }, undefined)).toBe(true);
     expect(matches(s, { ...emptyFilters(), lastPlayed: ['week'] }, p(now - 2 * 864e5))).toBe(true);
     expect(matches(s, { ...emptyFilters(), lastPlayed: ['stale'] }, p(now - 40 * 864e5))).toBe(true);
@@ -83,7 +83,7 @@ describe('sorting', () => {
     const a = score({ id: 'a', createdAt: 100 });
     const b = score({ id: 'b', createdAt: 300 });
     const c = score({ id: 'c', createdAt: 50 });
-    const progress = new Map<string, Progress>([['c', { id: 'c', lastOpenedAt: 500, lastPage: 1, openCount: 1, updatedAt: 0, deleted: 0, dirty: 0 }]]);
+    const progress = new Map<string, Progress>([['c', { id: 'c', lastOpenedAt: 500, openCount: 1, updatedAt: 0, deleted: 0, dirty: 0 }]]);
     expect(sortScores([a, b, c], 'recent', progress).map((x) => x.id)).toEqual(['c', 'b', 'a']);
   });
 });
