@@ -10,6 +10,7 @@
 export type Release = { version: string; date: string; notes: string[] };
 
 export const CHANGELOG: Release[] = [
+  { version: '0.9.4', date: '2026-12-21T12:00+08:00', notes: [] },
   {
     version: '0.9.3',
     date: '2026-12-21T12:00+08:00',

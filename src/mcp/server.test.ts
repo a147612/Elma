@@ -502,6 +502,25 @@ describe('看懂這首 and 樂理本', () => {
     expect(fromRow<Analysis>(b.records.get('analysis/s1')!).stepsAt).toBeUndefined();
   });
 
+  it('keeps the 練好了 marks when the stored steps come back with their keys reordered (jsonb)', async () => {
+    const steps = [{ title: '左手', text: '唸 4、5、1。', parts: [{ from: 1, to: 2 }], hand: 'left', pct: 70, ramp: true, blocks: ['cadence-4-5-1'], tags: ['不看譜'], cue: '唸：4、5、1' }];
+    await call('save_analysis', analysis({ steps }));
+    // Postgres jsonb keeps object keys shortest first, then by bytes.
+    const jsonb = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(jsonb)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x.length - y.length || (x < y ? -1 : x > y ? 1 : 0)).map(([k, x]) => [k, jsonb(x)]))
+          : v;
+    const row = b.records.get('analysis/s1')!;
+    row.data = jsonb(row.data) as typeof row.data;
+    expect(Object.keys((row.data.steps as Record<string, unknown>[])[0])[0]).toBe('cue');
+    const first = fromRow<Analysis>(row);
+    const r = await call('save_analysis', analysis({ ...why, steps }));
+    expect(r.text).toContain('Luke keeps his 練好了 marks');
+    expect(fromRow<Analysis>(b.records.get('analysis/s1')!).stepsAt).toBe(first.at);
+  });
+
   it('says what is wrong instead of saving half an analysis', async () => {
     const bad = async (extra: Record<string, unknown>, re: RegExp) => {
       const r = await call('save_analysis', analysis(extra));
