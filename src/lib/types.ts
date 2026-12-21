@@ -305,10 +305,21 @@ export type SongSection = {
   where?: string;
   /** What it is and how it relates to the others. */
   text: string;
+  /** Why the section is laid out this way (エルマ's reading; optional). */
+  why?: string;
 };
 
 /** Which hand a 積木 is for; rhythm is for both. */
 export type BlockHand = 'left' | 'right' | 'both' | 'rhythm';
+
+/** 聽聽看: a MIDI note (0 = rest) and its length in beats, optionally with a chord above it (bass + chord). */
+export type PlayItem = [number, number] | [number, number, number[]];
+
+/** A place in the song where a 積木 does something worth seeing (a first time, a change, the last time). */
+export type BlockSpot = { from: number; to?: number; text: string };
+
+/** One of the two ways in 比一比. */
+export type AltWay = { label: string; /** Where it happens and its chords: 平常 · Dm C B♭ Am. */ note?: string; play: PlayItem[] };
 
 /** One 積木 as it appears in a song. */
 export type SongBlock = {
@@ -323,8 +334,8 @@ export type SongBlock = {
   chords?: string;
   /** Keyboard picture: lowest and highest key (MIDI) and the marked keys with their label (a degree, or ''). */
   keys?: { lo: number; hi: number; marks: [number, string][] } | null;
-  /** 聽聽看: MIDI note (0 = rest) and its length in beats. */
-  play?: [number, number][] | null;
+  /** 聽聽看: MIDI note (0 = rest) and its length in beats, or a bass note with a chord. */
+  play?: PlayItem[] | null;
   /** Listening tempo (♩ per minute); default the score's. */
   bpm?: number | null;
   /** Rhythm 積木: 16 sixteenths, x = struck, - = held, . = rest, as in measure `rhythmBar`. */
@@ -335,6 +346,15 @@ export type SongBlock = {
   how?: string;
   /** Where else, in words: Butter-Fly 第 45–47 小節：シ♭ → ド → ファ。 */
   also?: string;
+  // 為什麼用在這裡 (エルマ's reading; all optional, older analyses have none):
+  /** This song's own one-line effect, when it uses the 積木 unlike the usual (すずめ: 在這首反而是回家). */
+  effect?: string;
+  /** Why this song uses it here: the kind of place, the mood or the lyric it goes with. */
+  why?: string;
+  /** Up to 3 places worth seeing: the first time, a change, the last time. */
+  spots?: BlockSpot[];
+  /** 比一比: two ways to hear side by side (a: as in this song; b: another place, or a made-up one). */
+  alt?: { a: AltWay; b: AltWay; text: string; /** b is not in this song (如果換成). */ hypothetical?: boolean; bpm?: number | null } | null;
 };
 
 /** One step of 建議練法: what 練這一步 sets up. */
@@ -376,10 +396,14 @@ export type ChordMark = {
 export type Analysis = SyncFields & {
   /** When Claude wrote it. */
   at: number;
+  /** When its practice steps were written: a later save that leaves them as they were keeps this, so 練好了 marks carry over. Default `at`. */
+  stepsAt?: number;
   /** The playable score it was read from, to tell when the music changed a lot since. */
   basis: { file: string; original: string; fixes: number; measures: number };
   /** Key as words, e.g. C 大調. */
   key?: string;
+  /** The score had lyrics when it was analysed (the why-texts may quote them). */
+  lyrics?: boolean;
   /** The sentence that makes the song small: 67 小節，其實只有 5 種段落. */
   headline: string;
   /** Two facts under it (the third, how many 積木 Luke has practised, the app counts). */
@@ -405,6 +429,10 @@ export type Concept = SyncFields & {
   group: ConceptGroup;
   what: string;
   how: string;
+  /** What it sounds like it does, in one line (慢慢往下沉，可以一直繞). Written once. */
+  effect?: string;
+  /** Why the ear hears it that way, in 1–7 numbers. Written once. */
+  principle?: string;
   /** Something to try next, e.g. 下一步可以試試 G 大調. */
   tryKey?: string;
   createdAt: number;

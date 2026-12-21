@@ -1,6 +1,6 @@
 import { idOf, type MeiDoc } from '../lib/music/mei';
 import { GROUP_LABEL, HAND_LABEL, KIND_ORDER, STATUS_LABEL } from '../lib/music/theory';
-import type { Analysis, BlockHand, ChordMark, Concept, ConceptGroup, Hands, Mastery, PracticeStep, SectionKind, SongBlock, SongSection } from '../lib/types';
+import type { AltWay, Analysis, BlockHand, BlockSpot, ChordMark, Concept, ConceptGroup, Hands, Mastery, PlayItem, PracticeStep, SectionKind, SongBlock, SongSection } from '../lib/types';
 import { fromRow, toRow } from './backend';
 import type { Library } from './library';
 import { measureList } from './musicText';
@@ -11,6 +11,11 @@ import { measureList } from './musicText';
 //
 // Measures come in as read_music numbers and are stored as positions
 // (1 = the first measure), which is how the app counts them.
+//
+// 為什麼用在這裡: a 積木's effect and principle belong to the 樂理本 and are
+// written once (the first song that uses it), so one idea has one wording;
+// each song adds its own why, spots and 比一比. Limits are a little above the
+// lengths the tool description asks for.
 
 type Json = Record<string, unknown>;
 
@@ -73,7 +78,44 @@ function measuresOf(doc: MeiDoc): Measures {
   };
 }
 
-function conceptIn(c: Json, i: number, now: number, prev: Concept | undefined): Concept {
+export const LIMITS = { effect: 20, principle: 140, why: 140, spot: 70, sectionWhy: 100, altText: 80, altLabel: 10, altNote: 30 };
+
+/** 聽聽看 / 比一比: [midi, beats] (0 = rest) or [bass midi, beats, [chord midis]]. */
+function playIn(v: unknown, what: string): PlayItem[] {
+  return list(v, what, 1, 64).map((x, j) => {
+    if (!Array.isArray(x) || x.length < 2) throw new Error(`${what}[${j}] must be [midi, beats] or [bass midi, beats, [chord midis]]`);
+    const midi = Number(x[0]);
+    if (midi !== 0 && !(midi >= 21 && midi <= 108)) throw new Error(`${what}[${j}][0] must be a MIDI note 21–108, or 0 for a rest`);
+    const beats = num(x[1], `${what}[${j}][1]`, 0.0625, 8);
+    if (x[2] === undefined || x[2] === null) return [midi, beats] as PlayItem;
+    if (!Array.isArray(x[2]) || x[2].length < 1 || x[2].length > 6) throw new Error(`${what}[${j}][2] must be the chord's MIDI notes (1–6 of them)`);
+    if (midi === 0) throw new Error(`${what}[${j}]: a chord needs a bass note (not 0)`);
+    return [midi, beats, x[2].map((c, k) => num(c, `${what}[${j}][2][${k}]`, 21, 108))] as PlayItem;
+  });
+}
+
+function spotsIn(v: unknown, what: string, m: Measures): BlockSpot[] {
+  return list(v, what, 0, 3).map((x, j) => {
+    const q = (x ?? {}) as Json;
+    const from = m.pos(q.from, `${what}[${j}].from`);
+    const to = q.to !== undefined && q.to !== null && q.to !== '' ? m.pos(q.to, `${what}[${j}].to`) : from;
+    if (to < from) throw new Error(`${what}[${j}]: to is before from`);
+    const out: BlockSpot = { from, text: text(q.text, `${what}[${j}].text`, LIMITS.spot)! };
+    if (to !== from) out.to = to;
+    return out;
+  });
+}
+
+function altWayIn(v: unknown, what: string): AltWay {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${what} is required: {label, note, play}`);
+  const q = v as Json;
+  const out: AltWay = { label: text(q.label, `${what}.label`, LIMITS.altLabel)!, play: playIn(q.play, `${what}.play`) };
+  const note = text(q.note, `${what}.note`, LIMITS.altNote, false);
+  if (note) out.note = note;
+  return out;
+}
+
+function conceptIn(c: Json, i: number, now: number, prev: Concept | undefined, kept: string[]): Concept {
   const where = `concepts[${i}]`;
   const id = text(c.id, `${where}.id`, 40)!;
   if (!CONCEPT_ID.test(id)) throw new Error(`${where}.id must be lowercase letters, digits and dashes, e.g. cadence-4-5-1`);
@@ -101,6 +143,13 @@ function conceptIn(c: Json, i: number, now: number, prev: Concept | undefined): 
   if (c.sig !== undefined) next.sig = sig;
   if (c.formal !== undefined) next.formal = formal;
   if (c.try !== undefined) next.tryKey = tryKey;
+  // Written once: the first wording stays, so the 積木 reads the same in every song.
+  for (const [k, max] of [['effect', LIMITS.effect], ['principle', LIMITS.principle]] as const) {
+    const v = pick(k, k, max);
+    if (!v) continue;
+    if (prev?.[k] && prev[k] !== v) kept.push(`${name} ${k}`);
+    else next[k] = v;
+  }
   return next;
 }
 
@@ -128,14 +177,7 @@ function blockIn(b: Json, i: number, m: Measures, known: Set<string>): SongBlock
     });
     out.keys = { lo, hi, marks };
   }
-  if (b.play) {
-    out.play = list(b.play, `${where}.play`, 1, 64).map((x, j) => {
-      if (!Array.isArray(x) || x.length < 2) throw new Error(`${where}.play[${j}] must be [midi, beats]`);
-      const midi = Number(x[0]);
-      if (midi !== 0 && !(midi >= 21 && midi <= 108)) throw new Error(`${where}.play[${j}][0] must be a MIDI note 21–108, or 0 for a rest`);
-      return [midi, num(x[1], `${where}.play[${j}][1]`, 0.0625, 8)] as [number, number];
-    });
-  }
+  if (b.play) out.play = playIn(b.play, `${where}.play`);
   if (b.bpm !== undefined && b.bpm !== null) out.bpm = num(b.bpm, `${where}.bpm`, 30, 240);
   if (b.rhythm) {
     const cells = String(b.rhythm).replace(/\s+/g, '');
@@ -149,6 +191,18 @@ function blockIn(b: Json, i: number, m: Measures, known: Set<string>): SongBlock
   if (what) out.what = what;
   if (how) out.how = how;
   if (also) out.also = also;
+  const effect = text(b.effect, `${where}.effect`, LIMITS.effect, false);
+  const why = text(b.why, `${where}.why`, LIMITS.why, false);
+  if (effect) out.effect = effect;
+  if (why) out.why = why;
+  const spots = spotsIn(b.spots, `${where}.spots`, m);
+  if (spots.length) out.spots = spots;
+  if (b.alt) {
+    const q = b.alt as Json;
+    out.alt = { a: altWayIn(q.a, `${where}.alt.a`), b: altWayIn(q.b, `${where}.alt.b`), text: text(q.text, `${where}.alt.text`, LIMITS.altText)! };
+    if (q.hypothetical) out.alt.hypothetical = true;
+    if (q.bpm !== undefined && q.bpm !== null) out.alt.bpm = num(q.bpm, `${where}.alt.bpm`, 30, 240);
+  }
   return out;
 }
 
@@ -163,6 +217,8 @@ function sectionIn(s: Json, i: number, m: Measures): SongSection {
   if (s.len !== undefined && s.len !== null) out.len = num(s.len, `${where}.len`, 1, 999);
   const w = text(s.where, `${where}.where`, 40, false);
   if (w) out.where = w;
+  const why = text(s.why, `${where}.why`, LIMITS.sectionWhy, false);
+  if (why) out.why = why;
   return out;
 }
 
@@ -224,7 +280,7 @@ function chordIn(doc: MeiDoc, c: Json, i: number, m: Measures, ids: Set<string>,
   return out;
 }
 
-export type SaveResult = { title: string; blocks: number; steps: number; chords: number; created: string[]; updated: string[]; notPrinted: number };
+export type SaveResult = { title: string; blocks: number; steps: number; chords: number; created: string[]; updated: string[]; kept: string[]; notPrinted: number; withWhy: number; stepsKept: boolean };
 
 export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Promise<SaveResult> {
   const { score, doc } = await lib.loadDoc(scoreId);
@@ -233,7 +289,8 @@ export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Prom
 
   // The 積木 the song uses: new ones and changes to ones already in the 樂理本.
   const existing = new Map((await lib.b.listRecords('concept')).map((r) => [r.id, fromRow<Concept>(r)]));
-  const concepts = list(a.concepts, 'concepts', 0, 30).map((c, i) => conceptIn(c as Json, i, now, existing.get(String((c as Json).id ?? ''))));
+  const kept: string[] = [];
+  const concepts = list(a.concepts, 'concepts', 0, 30).map((c, i) => conceptIn(c as Json, i, now, existing.get(String((c as Json).id ?? '')), kept));
   const known = new Set([...existing.keys(), ...concepts.map((c) => c.id)]);
 
   const blocks = list(a.blocks, 'blocks', 1, 16).map((b, i) => blockIn(b as Json, i, m, known));
@@ -263,6 +320,7 @@ export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Prom
   };
   const key = text(a.key, 'key', 12, false);
   if (key) rec.key = key;
+  if (doc.all('syl').some((s) => (s.textContent ?? '').trim())) rec.lyrics = true;
   const note = text(a.note, 'note', 200, false);
   if (note) rec.note = note;
 
@@ -275,9 +333,13 @@ export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Prom
     (prev && !prev.deleted ? updated : created).push(c.name);
   }
   const prev = await lib.b.getRecord('analysis', scoreId);
+  // The same steps as before: Luke's 練好了 marks stay with them.
+  const old = prev && !prev.deleted ? fromRow<Analysis>(prev) : null;
+  const stepsKept = !!old && JSON.stringify(old.steps) === JSON.stringify(rec.steps);
+  if (old && stepsKept) rec.stepsAt = old.stepsAt ?? old.at;
   await lib.b.putRecord(toRow('analysis', rec as unknown as Json, now, prev));
   const notPrinted = list(a.chords, 'chords', 0, 800).filter((c, i) => (c as Json).printed && !chords[i].printed).length;
-  return { title: score.title, blocks: blocks.length, steps: rec.steps.length, chords: chords.length, created, updated, notPrinted };
+  return { title: score.title, blocks: blocks.length, steps: rec.steps.length, chords: chords.length, created, updated, kept, notPrinted, withWhy: blocks.filter((b) => b.why).length, stepsKept };
 }
 
 /** The stored analysis in save_analysis' own shape (read_music measure numbers), to revise and save again. */
@@ -305,7 +367,12 @@ export async function analysisJson(lib: Library, scoreId: string): Promise<strin
     stats: a.stats,
     note: a.note,
     sections: a.sections.map((s) => ({ ...s, from: n(s.from), to: n(s.to) })),
-    blocks: a.blocks.map(({ rhythmBar, bars, ...b }) => ({ ...b, bars: bars.map(n), ...(rhythmBar ? { rhythm_bar: n(rhythmBar) } : {}) })),
+    blocks: a.blocks.map(({ rhythmBar, bars, spots, ...b }) => ({
+      ...b,
+      bars: bars.map(n),
+      ...(rhythmBar ? { rhythm_bar: n(rhythmBar) } : {}),
+      ...(spots?.length ? { spots: spots.map((p) => ({ from: n(p.from), ...(p.to ? { to: n(p.to) } : {}), text: p.text })) } : {}),
+    })),
     steps: a.steps.map((s) => ({ ...s, ...(s.parts ? { parts: s.parts.map((p) => ({ from: n(p.from), to: n(p.to) })) } : {}) })),
     chords: a.chords.map(({ bar, deg, note, harm: _h, ...c }) => ({ measure: n(bar), ...(note ? { note_id: note } : {}), degree: deg, ...c })),
   };
@@ -327,7 +394,7 @@ export async function theoryBook(lib: Library): Promise<string> {
     if (!t) continue;
     for (const b of a.blocks) {
       const l = uses.get(b.concept) ?? [];
-      const what = `${t} (${b.bars.length} bars, ${HAND_LABEL[b.hand]})`;
+      const what = `${t} (${b.bars.length} bars, ${HAND_LABEL[b.hand]}${b.why ? '' : ', no why yet'})`;
       if (!l.includes(what)) l.push(what);
       uses.set(b.concept, l);
     }
@@ -338,6 +405,7 @@ export async function theoryBook(lib: Library): Promise<string> {
   const lines = [
     `${concepts.length} 積木 in Luke's 樂理本 (${analyses.length} songs analysed). Luke marked ${count('practised')} 練過 and ${count('known')} 熟了; only he changes these.`,
     'Reuse these ids for the same idea in a new song (same move in another key = same 積木). Explain 還沒練 ones fully; for 練過 / 熟了 ones just say where else he has seen them.',
+    'effect and principle are written once per 積木 and shared by every song: reuse them as they are. Where one is missing, add it in concepts[] when you save (it is kept from then on).',
   ];
   for (const g of GROUPS) {
     const list = concepts.filter((c) => c.group === g).sort((x, y) => x.createdAt - y.createdAt);
@@ -346,6 +414,8 @@ export async function theoryBook(lib: Library): Promise<string> {
     for (const c of list) {
       const s = st(c.id);
       lines.push(`- ${c.id} · ${c.name}${c.sig ? ` ${c.sig}` : ''}${c.formal ? ` · ${c.formal}` : ''} · Luke: ${s} (${STATUS_LABEL[s]}) · in: ${(uses.get(c.id) ?? []).join('; ') || 'no song now'}`);
+      lines.push(`  effect: ${c.effect ?? '(none yet)'}`);
+      lines.push(`  principle: ${c.principle ?? '(none yet)'}`);
     }
   }
   return lines.join('\n');

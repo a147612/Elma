@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { noteName } from '../../lib/annot/model';
 import { preview, stopPreview } from '../../lib/music/player';
 import { useSettings } from '../../lib/settings';
+import type { PlayItem } from '../../lib/types';
 import { toast } from '../Toast';
 
 // The picture of a 積木: a stretch of keyboard with its notes numbered (or,
@@ -86,7 +87,7 @@ export function Rhythm({ cells, hit }: { cells: string; hit?: number | null }) {
   );
 }
 
-export function ListenButton({ play, bpm, onNote, label = '聽聽看' }: { play: [number, number][]; bpm: number; onNote: (i: number | null) => void; label?: string }) {
+export function ListenButton({ play, bpm, onNote, label = '聽聽看' }: { play: PlayItem[]; bpm: number; onNote: (i: number | null) => void; label?: string }) {
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
   useEffect(
@@ -135,7 +136,7 @@ export function Viz({
   small?: React.ReactNode;
   keys?: { lo: number; hi: number; marks: [number, string][] } | null;
   rhythm?: string | null;
-  play?: [number, number][] | null;
+  play?: PlayItem[] | null;
   bpm?: number | null;
   tone?: Tone;
   where?: React.ReactNode;

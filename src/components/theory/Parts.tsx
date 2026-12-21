@@ -34,7 +34,7 @@ export function kindClass(k: SongSection['kind']): string {
 }
 
 /** 曲子地圖: the sections in play order, as wide as they are long; the same colour is the same music. */
-export function SectionMap({ sections, sel, onPick, mini }: { sections: SongSection[]; sel?: number | null; onPick: (i: number) => void; mini?: boolean }) {
+export function SectionMap({ sections, sel, onPick, mini, dots }: { sections: SongSection[]; sel?: number | null; onPick: (i: number) => void; mini?: boolean; /** A small dot on the sections that say why. */ dots?: boolean }) {
   return (
     <div className={`th-map${mini ? ' th-map--mini' : ''}`} role="group" aria-label="曲子地圖">
       {sections.map((s, i) => (
@@ -43,7 +43,8 @@ export function SectionMap({ sections, sel, onPick, mini }: { sections: SongSect
           className={kindClass(s.kind)}
           style={{ flex: Math.max(1, s.len ?? s.to - s.from + 1) }}
           aria-pressed={sel === i}
-          aria-label={`${s.label} 段，${KIND_LABEL[s.kind]}，${s.where || rangeText(s.from, s.to)}`}
+          data-why={dots && s.why ? '' : undefined}
+          aria-label={`${s.label} 段，${KIND_LABEL[s.kind]}，${s.where || rangeText(s.from, s.to)}${dots && s.why ? '，有寫為什麼' : ''}`}
           onClick={() => onPick(i)}
         >
           {s.label}

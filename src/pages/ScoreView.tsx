@@ -70,10 +70,18 @@ export function ScoreView() {
   // 看懂 (a view of its own on a phone, the side panel's tab on a wide screen); `?look=1` opens it.
   const [params, setParams] = useSearchParams();
   const [look, setLook] = useState(() => params.get('look') === '1');
+  // `&block=<concept>` (from the 樂理本's 看這首的說明) opens that 積木's sheet too, once:
+  // the view takes it when it first shows, later views start without it.
+  const [startBlock, setStartBlock] = useState(() => params.get('block'));
+  const shown = score !== undefined && progress !== undefined;
   useEffect(() => {
-    if (!params.get('look')) return;
+    if (shown && startBlock) setStartBlock(null);
+  }, [shown, startBlock]);
+  useEffect(() => {
+    if (!params.get('look') && !params.get('block')) return;
     const next = new URLSearchParams(params);
     next.delete('look');
+    next.delete('block');
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -120,6 +128,7 @@ export function ScoreView() {
         score={score}
         progress={progress}
         pages={hasPages}
+        startBlock={startBlock}
         onLook={setLook}
         onCoach={(c) => {
           setCoach(c);
@@ -146,6 +155,7 @@ export function ScoreView() {
         coach={coach}
         onCoach={setCoach}
         show={show}
+        startBlock={startBlock}
       />
     );
   return <Viewer key={score.id} score={score} place={place} onLook={score.music && layout !== 'wide' ? setLook : undefined} />;

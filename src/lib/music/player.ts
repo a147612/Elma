@@ -5,6 +5,7 @@ import { getSettings } from '../settings';
 import { keepAwake, letSleep } from '../wakeLock';
 import { Piano, type Voice } from './piano';
 import { measureAt, type Schedule } from './schedule';
+import type { PlayItem } from '../types';
 
 // One player for the whole app (like the metronome). Notes are handed to Web
 // Audio a little ahead of time, so playback stays steady while the page
@@ -308,10 +309,11 @@ export function stopPreview() {
 
 /**
  * Play a short phrase (MIDI pitch, length in beats; pitch 0 is a rest) with the
- * piano samples. `onNote` hears which one sounds now (null at the end). Must
- * start from a tap. Playback of the score pauses.
+ * piano samples; an item may carry a chord to sound above its (bass) note.
+ * `onNote` hears which one sounds now (null at the end). Must start from a
+ * tap. Playback of the score pauses.
  */
-export async function preview(seq: [number, number][], bpm: number, onNote?: (i: number | null) => void): Promise<void> {
+export async function preview(seq: PlayItem[], bpm: number, onNote?: (i: number | null) => void): Promise<void> {
   const c = audio();
   void c.resume();
   if (state.status === 'playing' || state.status === 'loading') player.pause();
@@ -320,11 +322,16 @@ export async function preview(seq: [number, number][], bpm: number, onNote?: (i:
   const beat = 60 / Math.max(30, Math.min(240, bpm));
   let at = c.currentTime + 0.06;
   const start = at;
-  seq.forEach(([m, d], i) => {
+  seq.forEach(([m, d, chord], i) => {
     const len = Math.max(0.05, d * beat);
     if (m > 0) {
       const v = piano!.play(m, at, 0.62, at + len * 0.92);
       if (v) previewVoices.push(v);
+      // The chord a little softer than its bass, so the bass line still leads.
+      for (const c of chord ?? []) {
+        const cv = piano!.play(c, at, 0.42, at + len * 0.92);
+        if (cv) previewVoices.push(cv);
+      }
       if (onNote) previewTimers.push(setTimeout(() => onNote(i), (at - c.currentTime) * 1000));
     }
     at += len;

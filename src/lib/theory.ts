@@ -9,6 +9,28 @@ export function statusOf(m: Map<string, Mastery> | undefined, id: string): Maste
   return m?.get(id)?.status ?? 'new';
 }
 
+/** The block has something to say under 為什麼 (older analyses and 積木 have nothing). */
+export function hasWhy(b: Pick<BlockView, 'effect' | 'principle' | 'block'>): boolean {
+  const k = b.block;
+  return !!(b.effect || b.principle || k.why || k.spots?.length || k.alt);
+}
+
+/** The song's own reading (why, spots, 比一比, sections), which the app labels as エルマ's interpretation. */
+export function readsWhy(a: Pick<Analysis, 'blocks' | 'sections'>): boolean {
+  return a.blocks.some((b) => b.why || b.spots?.length || b.alt || b.effect) || a.sections.some((s) => s.why);
+}
+
+/** 第 5 or 19–20: a spot's measures, as on its chip. */
+export function spotBars(s: { from: number; to?: number }): string {
+  return s.to && s.to !== s.from ? `${s.from}–${s.to}` : `${s.from}`;
+}
+
+/** The spots, the one at `bar` (a measure tapped on the score) first. */
+export function spotsFrom<T extends { from: number; to?: number }>(spots: T[] | undefined, bar: number | null | undefined): { spot: T; hit: boolean }[] {
+  const list = (spots ?? []).map((spot) => ({ spot, hit: bar != null && bar >= spot.from && bar <= (spot.to ?? spot.from) }));
+  return [...list.filter((x) => x.hit), ...list.filter((x) => !x.hit)];
+}
+
 /** The concepts of a song, once each, in order. */
 export function conceptsOf(a: Analysis): string[] {
   return [...new Set(a.blocks.map((b) => b.concept))];
@@ -30,6 +52,10 @@ export type BlockView = {
   formal?: string;
   what?: string;
   how?: string;
+  /** 一句話效果: the song's own, else the 樂理本's. */
+  effect?: string;
+  /** 原理, from the 樂理本. */
+  principle?: string;
   tryKey?: string;
   status: MasteryStatus;
   /** Other songs with it (a neutral fact, not counted as learned). */
@@ -48,6 +74,8 @@ export function blockViews(a: Analysis, concepts: Map<string, Concept> | undefin
       formal: c?.formal,
       what: block.what || c?.what,
       how: block.how || c?.how,
+      effect: block.effect || c?.effect,
+      principle: c?.principle,
       tryKey: c?.tryKey,
       status: statusOf(m, block.concept),
       also: alsoIn(uses?.get(block.concept), score),
@@ -57,12 +85,17 @@ export function blockViews(a: Analysis, concepts: Map<string, Concept> | undefin
 
 export type StepState = { done: Set<number>; skipped: Set<number>; now: number | null };
 
+/** What Luke's 練好了 marks are kept against: the steps, not the whole analysis (adding 為什麼 keeps them). */
+export function stepsKey(a: Pick<Analysis, 'at' | 'stepsAt'>): number {
+  return a.stepsAt ?? a.at;
+}
+
 /**
  * Which steps are 練好了, which can be skipped (every 積木 they practise is
  * marked 熟了), and the one to do now.
  */
 export function stepState(a: Analysis, p: Progress | null | undefined, m: Map<string, Mastery> | undefined): StepState {
-  const done = new Set(p?.steps?.at === a.at ? p.steps.done : []);
+  const done = new Set(p?.steps?.at === stepsKey(a) ? p.steps.done : []);
   const skipped = new Set<number>();
   a.steps.forEach((s, i) => {
     if (!done.has(i) && s.blocks?.length && s.blocks.every((id) => statusOf(m, id) === 'known')) skipped.add(i);
@@ -238,7 +271,7 @@ export function stepCoach(a: Analysis, i: number): CoachReq {
     key: Date.now(),
     kind: 'step',
     step: i,
-    at: a.at,
+    at: stepsKey(a),
     title: `第 ${i + 1} 步 · ${s.title}`,
     cue: s.cue || s.text,
     parts: s.parts ?? [],

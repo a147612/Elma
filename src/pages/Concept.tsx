@@ -3,11 +3,12 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { IconBack } from '../components/Icons';
 import { MasteryControl } from '../components/theory/Parts';
 import { Viz } from '../components/theory/Viz';
+import { Interp, lead } from '../components/theory/Why';
 import { useAnalyses, useConcepts, useMastery, useScores } from '../hooks/useLibrary';
-import { barsText, GROUP_LABEL } from '../lib/music/theory';
+import { barsText, countText, GROUP_LABEL } from '../lib/music/theory';
 import { statusOf, usesOf } from '../lib/theory';
 
-/** One 積木 of the 樂理本: the same move in each song (and key) it came up in. */
+/** One 積木 of the 樂理本: the same move in each song (and key) it came up in, and how each song uses it. */
 export function Concept() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -33,6 +34,9 @@ export function Concept() {
   const status = statusOf(mastery, id);
   const tone = status !== 'new' ? 'known' : 'plain';
   const pictured = uses.filter((u) => u.block.keys || u.block.rhythm);
+  // 每首歌怎麼用它, once any song says why it uses this 積木 (it replaces 在哪裡).
+  const told = uses.some((u) => u.block.why);
+  const lyrics = new Map((analyses ?? []).map((a) => [a.id, !!a.lyrics]));
   return (
     <div className="page page--narrow th-concept">
       <div className="th-row">
@@ -74,9 +78,18 @@ export function Concept() {
         <dl className="th-qa">
           <dt>是什麼</dt>
           <dd>{c.what}</dd>
+          {(c.effect || c.principle) && (
+            <>
+              <dt>為什麼</dt>
+              <dd className="th-why">
+                {c.effect && <p className="th-why__lead">{lead(c.effect)}</p>}
+                {c.principle && <p>{c.principle}</p>}
+              </dd>
+            </>
+          )}
           <dt>怎麼記</dt>
           <dd>{c.how}</dd>
-          {uses.length > 0 && (
+          {uses.length > 0 && !told && (
             <>
               <dt>在哪裡</dt>
               <dd>
@@ -94,6 +107,28 @@ export function Concept() {
           )}
         </dl>
       </section>
+      {told && (
+        <section className="card th-card">
+          <div className="th-row th-row--between">
+            <h3 className="th-h">每首歌怎麼用它</h3>
+            <span className="th-note">{uses.length} 首</span>
+          </div>
+          <div className="th-uses">
+            {uses.map((u) => (
+              <div key={u.family} className="th-use">
+                <span className="th-note">{[u.title, u.key, countText(u.block)].filter(Boolean).join(' · ')}</span>
+                {(u.block.effect || c.effect) && <b className="th-use__lead">{u.block.effect || c.effect}</b>}
+                {u.block.why ? <p>{u.block.why}</p> : <p className="th-note">這首還沒寫為什麼。</p>}
+                <Link to={`/score/${u.scoreId}?look=1&block=${encodeURIComponent(id)}`} className="link-btn th-use__go">
+                  看這首的說明
+                </Link>
+              </div>
+            ))}
+          </div>
+          {uses.length === 1 && <p className="th-note">現在只有 1 首用到。下一首歌出現同一塊時，這裡會多一段，可以比較兩首的用法。</p>}
+          <Interp lyrics={uses.some((u) => u.block.why && lyrics.get(u.scoreId))} />
+        </section>
+      )}
       <MasteryControl id={id} status={status} note="只有你按了才會變。跟彈時這塊的小節連續兩天彈對 9 成以上，エルマ 會提醒你可以標成熟了。" />
     </div>
   );

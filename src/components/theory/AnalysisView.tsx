@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { IconLoop } from '../Icons';
 import { HAND_LABEL, HAND_ORDER, rangeText, staleBy, KIND_LABEL } from '../../lib/music/theory';
 import { setMastery } from '../../lib/repo';
-import { markedCount, stepState, type BlockView } from '../../lib/theory';
+import { markedCount, readsWhy, stepState, type BlockView } from '../../lib/theory';
 import type { SongTheory } from '../../hooks/useTheory';
 import type { PracticeStep, Progress, Score } from '../../lib/types';
 import { toast } from '../Toast';
 import { BlockViz, NudgeCard } from './BlockSheet';
 import { IconCheck, IconChev, IconPlay, MapLegend, SectionMap, shortDate, StatusPill } from './Parts';
+import { Interp, lead as leadLine } from './Why';
 
 // 看懂這首: one sentence that makes the song small, the map of its sections,
 // its 積木, and five steps to practise it. A page of its own on a phone, the
@@ -43,6 +44,7 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
   const nudged = blocks.filter((b, i) => theory.nudges.includes(b.id) && blocks.findIndex((x) => x.id === b.id) === i);
   const steps = stepState(a, progress, theory.mastery);
   const picked = sel ? blocks.find((b) => b.id === sel) : undefined;
+  const reading = readsWhy(a);
 
   const markAll = () => {
     const ids = [...new Set(blocks.filter((b) => b.status === 'new').map((b) => b.id))];
@@ -98,7 +100,10 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
         {b.name}
         {b.sig && <em>{b.sig}</em>}
       </span>
-      <span className="th-blk__meta">{[HAND_LABEL[b.block.hand], b.block.count?.trim() || `${new Set(b.block.bars).size} 小節`, b.also.length ? `${b.also[0]} 也有` : ''].filter(Boolean).join(' · ')}</span>
+      <span className="th-blk__meta">
+        {/* The effect in one line; on the page the hand is the group's heading already. */}
+        {[b.effect || (variant === 'panel' ? HAND_LABEL[b.block.hand] : ''), b.block.count?.trim() || `${new Set(b.block.bars).size} 小節`, b.also.length ? `${b.also[0]} 也有` : ''].filter(Boolean).join(' · ')}
+      </span>
       <span className="th-blk__st">
         <StatusPill status={b.status} />
         <IconChev />
@@ -168,10 +173,23 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
         {picked && (
           <div className="th-picked">
             <BlockViz b={picked} />
-            {picked.how && (
+            {(picked.how || picked.effect || picked.block.why) && (
               <dl className="th-qa th-qa--small">
-                <dt>怎麼記</dt>
-                <dd>{picked.how}</dd>
+                {(picked.effect || picked.block.why) && (
+                  <>
+                    <dt>為什麼</dt>
+                    <dd className="th-why">
+                      {picked.effect && <p className="th-why__lead">{leadLine(picked.effect)}</p>}
+                      {picked.block.why && <p>{picked.block.why}</p>}
+                    </dd>
+                  </>
+                )}
+                {picked.how && (
+                  <>
+                    <dt>怎麼記</dt>
+                    <dd>{picked.how}</dd>
+                  </>
+                )}
               </dl>
             )}
             <div className="th-row">
@@ -195,6 +213,7 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
         </div>
         {stepsCard}
         {footer}
+        {reading && <Interp lyrics={a.lyrics} />}
       </div>
     );
 
@@ -211,7 +230,7 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
             <h3 className="th-h">曲子地圖</h3>
             <span className="th-note">照彈奏順序 · 同色是同一種</span>
           </div>
-          <SectionMap sections={a.sections} sel={sec} onPick={setSec} />
+          <SectionMap sections={a.sections} sel={sec} onPick={setSec} dots />
           <MapLegend sections={a.sections} />
           {s && (
             <div className="th-mapnote">
@@ -220,6 +239,12 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
                 <br />
                 {s.text}
               </div>
+              {s.why && (
+                <div className="th-mapnote__why">
+                  <span className="th-tag-why">為什麼</span>
+                  <span>{s.why}</span>
+                </div>
+              )}
               <div>
                 <button className="btn btn--small" onClick={() => onSection(s.from)}>
                   去這一段
@@ -241,6 +266,7 @@ export function AnalysisView({ score, theory, progress, variant, measures, sel, 
       </section>
       {stepsCard}
       {footer}
+      {reading && <Interp lyrics={a.lyrics} className="th-interp--page" />}
     </div>
   );
 }
