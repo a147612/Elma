@@ -18,7 +18,7 @@ export const INSTRUCTIONS = `エルマ is Luke's personal sheet-music app (piano
 - Lyrics are Japanese, one syllable (mora) per note; use lyrics_from to re-enter a whole phrase.
 - To import: prepare_upload + HTTP PUT the files, or a link, then import_score with the info you can read on the sheet, then check_recognition.
 - suggest adds fingering and key points to a separate エルマ 建議 layer that Luke reviews; it never changes his own marks.
-- 看懂這首: every playable song gets an analysis (its few sections and reusable 積木, and how to practise it). After importing and fixing a score, or when Luke says 分析新歌 (list_scores shows "not analysed"), read get_theory_book, then read_music every measure, then save_analysis. Luke alone marks which 積木 he has practised (練過 / 熟了); never assume it.
+- 看懂這首: every playable song gets an analysis (its few sections and reusable 積木, and how to practise it). After importing and fixing a score, or when Luke says 分析新歌 (list_scores shows "not analysed"), read get_theory_book, then read_music every measure, then save_analysis. Each 積木 also says why this song uses it there (為什麼): tie every reason to measures (and, with lyrics, one short quoted phrase plus its Chinese meaning), and say how it sounds, never what the composer meant. Luke alone marks which 積木 he has practised (練過 / 熟了); never assume it.
 - Luke reads Traditional Chinese (繁體中文); write labels and explanations for him in it. Note names in the app are Japanese (ドレミ).`;
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> };

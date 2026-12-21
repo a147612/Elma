@@ -209,6 +209,7 @@ export function MusicViewer({
   coach = null,
   onCoach,
   show,
+  startBlock,
 }: {
   score: Score;
   progress: Progress | undefined;
@@ -221,6 +222,8 @@ export function MusicViewer({
   coach?: CoachReq | null;
   onCoach?: (c: CoachReq | null) => void;
   show?: ShowReq | null;
+  /** Open with this 積木's sheet (from the 樂理本's 看這首的說明). */
+  startBlock?: string | null;
 }) {
   const navigate = useNavigate();
   const { layout, landscape, w: winW } = useLayout();
@@ -396,8 +399,10 @@ export function MusicViewer({
   const theory = useSongTheory(score);
   const analysis = theory?.analysis ?? null;
   /** The 積木 picked (marked on the score, the others step back). */
-  const [sel, setSel] = useState<string | null>(null);
-  const [blockSheet, setBlockSheet] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(startBlock ?? null);
+  const [blockSheet, setBlockSheet] = useState<string | null>(startBlock ?? null);
+  /** The measure a 積木 was tapped in on the score: its sheet shows that spot first. */
+  const [tapped, setTapped] = useState<{ id: string; bar: number } | null>(null);
   const lookTab = showPanel && tab === 'look';
   const theoryOn = !!analysis && !editing && !annotating && (!!progress?.theory || !!coach || !!sel);
   const marks = useMemo(() => (theoryOn && analysis ? theoryMarks(analysis) : null), [theoryOn, analysis]);
@@ -1124,7 +1129,8 @@ export function MusicViewer({
     const th = s.target?.closest?.('[data-th]');
     if (th) {
       if (e.pointerType !== 'mouse') swallowMouse.current = true;
-      openBlock(th.getAttribute('data-th')!);
+      const at = measureAtPoint(e.clientX, e.clientY, null);
+      openBlock(th.getAttribute('data-th')!, at ? numberOf(at) : null);
       return;
     }
     const sg = s.target?.closest?.('[data-sugg]');
@@ -1270,13 +1276,15 @@ export function MusicViewer({
     return !!m && onScreen(idOf(m));
   });
   /** A 積木 tapped on the score: its sheet on a phone, picked in the 看懂 tab on a wide screen. */
-  const openBlock = (id: string) => {
+  const openBlock = (id: string, bar: number | null = null) => {
+    setTapped(bar ? { id, bar } : null);
     if (showPanel) {
       setTab('look');
       setSel(id);
     } else setBlockSheet(id);
   };
   const pickBlock = (id: string) => {
+    setTapped(null);
     if (sel === id) return setSel(null);
     setSel(id);
     const b = theory?.blocks.find((x) => x.id === id);
@@ -1789,7 +1797,12 @@ export function MusicViewer({
         <BlockSheet
           b={sheetBlock}
           nudged={theory.nudges.includes(sheetBlock.id)}
-          onClose={() => setBlockSheet(null)}
+          fromBar={tapped?.id === sheetBlock.id ? tapped.bar : null}
+          lyrics={theory.analysis.lyrics}
+          onClose={() => {
+            setBlockSheet(null);
+            setTapped(null);
+          }}
           onBar={(bar) => {
             setBlockSheet(null);
             setSel(sheetBlock.id);

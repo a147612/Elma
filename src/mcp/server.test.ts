@@ -8,7 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import './dom';
 import { makeHandlers } from '../lib/music/verovioCore';
 import { MeiDoc, idOf } from '../lib/music/mei';
-import type { PageAnnotations, Score } from '../lib/types';
+import type { Analysis, PageAnnotations, Score } from '../lib/types';
 import { fromRow } from './backend';
 import { MemBackend } from './memBackend';
 import { handle, tokenOf, type Env } from './server';
@@ -409,12 +409,97 @@ describe('看懂這首 and 樂理本', () => {
     const book = (await call('get_theory_book', {})).text;
     expect(book).toContain('cadence-4-5-1 · 回家三步 4→5→1');
     expect(book).toContain('Luke: practised (練過)');
-    expect(book).toContain('夜明けの手紙 (3 bars, 左手)');
+    expect(book).toContain('夜明けの手紙 (3 bars, 左手, no why yet)');
+    expect(book).toContain('effect: (none yet)');
     // Re-analysed without repeating the concept: it is still known, its words stay, the status stays.
     const again = await call('save_analysis', analysis({ concepts: [{ id: 'cadence-4-5-1', how: '手不用動。' }] }));
     expect(again.text).toContain('Updated: 回家三步');
     expect(b.records.get('concept/cadence-4-5-1')!.data).toMatchObject({ name: '回家三步', what: '4 到 5 再回 1。', how: '手不用動。' });
     expect(b.records.get('mastery/cadence-4-5-1')!.data).toMatchObject({ status: 'practised' });
+  });
+
+  // 為什麼用在這裡
+  const why = {
+    concepts: [{ ...concept, effect: '把一句話收完', principle: '5 的和弦裡有 シ，離 ド 只差半音，會很想回 1。' }],
+    sections: [
+      { label: 'A', kind: 'verse', from: 1, to: 4, text: '主歌。', why: '每一句都收在 1，像一句一句講。' },
+      { label: 'B', kind: 'chorus', from: 5, to: 8, text: '副歌。' },
+    ],
+    blocks: [
+      {
+        concept: 'cadence-4-5-1',
+        hand: 'left',
+        bars: [2, 4, 8],
+        play: [[53, 1, [65, 69, 72]], [55, 1], [48, 2, [64, 67, 72]]],
+        why: '主歌每一句唱完的地方都是它。',
+        effect: '在這首是句號',
+        spots: [{ from: 2, text: '第一次。' }, { from: 6, to: 7, text: '這裡沒有用它，改停在 6。' }],
+        alt: {
+          a: { label: '回 1', note: '第 2 小節 · F G C', play: [[53, 1, [65, 69, 72]], [55, 1, [67, 71, 74]], [48, 2.5, [64, 67, 72]]] },
+          b: { label: '去 6', note: '如果換成 F G Am', play: [[53, 1, [65, 69, 72]], [55, 1, [67, 71, 74]], [57, 2.5, [64, 69, 72]]] },
+          text: '只差最後一步。',
+          hypothetical: true,
+        },
+      },
+    ],
+  };
+
+  it('saves why a song uses each 積木, and reads it back', async () => {
+    const r = await call('save_analysis', analysis(why));
+    expect(r.isError).toBeFalsy();
+    expect(r.text).not.toMatch(/no why yet/);
+    const a = fromRow<Analysis>(b.records.get('analysis/s1')!);
+    const blk = a.blocks[0];
+    expect(blk).toMatchObject({ why: '主歌每一句唱完的地方都是它。', effect: '在這首是句號', spots: [{ from: 2, text: '第一次。' }, { from: 6, to: 7 }] });
+    expect(blk.spots![0].to).toBeUndefined();
+    expect(blk.play![0]).toEqual([53, 1, [65, 69, 72]]);
+    expect(blk.play![1]).toEqual([55, 1]);
+    expect(blk.alt).toMatchObject({ a: { label: '回 1', note: '第 2 小節 · F G C' }, b: { label: '去 6' }, text: '只差最後一步。', hypothetical: true });
+    expect(blk.alt!.b.play[2]).toEqual([57, 2.5, [64, 69, 72]]);
+    expect(a.sections[0].why).toBe('每一句都收在 1，像一句一句講。');
+    expect(a.sections[1].why).toBeUndefined();
+    expect(b.records.get('concept/cadence-4-5-1')!.data).toMatchObject({ effect: '把一句話收完', principle: expect.stringContaining('シ') });
+    const json = JSON.parse((await call('get_analysis', { score_id: 's1' })).text);
+    expect(json.blocks[0].spots).toEqual([{ from: 2, text: '第一次。' }, { from: 6, to: 7, text: '這裡沒有用它，改停在 6。' }]);
+    expect(json.blocks[0].alt.hypothetical).toBe(true);
+    expect(json.sections[0].why).toBeTruthy();
+    const book = (await call('get_theory_book', {})).text;
+    expect(book).toContain('effect: 把一句話收完');
+    expect(book).toContain('principle: 5 的和弦裡有 シ');
+    expect(book).toContain('夜明けの手紙 (3 bars, 左手)');
+    expect((await call('list_scores', {})).text).not.toContain('no 為什麼 yet');
+  });
+
+  it('marks analyses without a why', async () => {
+    await call('save_analysis', analysis());
+    expect((await call('list_scores', {})).text).toContain('(no 為什麼 yet)');
+    expect((await call('get_score', { score_id: 's1' })).text).toContain('no 為什麼 yet');
+    expect((await call('save_analysis', analysis())).text).toContain('1 of 1 積木 have no why yet');
+  });
+
+  it('writes a 積木’s effect and principle once', async () => {
+    await call('save_analysis', analysis(why));
+    const again = await call('save_analysis', analysis({ ...why, concepts: [{ id: 'cadence-4-5-1', effect: '換一個說法', principle: '另一種原理', how: '手不用動。' }] }));
+    expect(again.isError).toBeFalsy();
+    expect(again.text).toMatch(/Kept the 樂理本's existing wording.*回家三步 effect.*回家三步 principle/);
+    expect(b.records.get('concept/cadence-4-5-1')!.data).toMatchObject({ effect: '把一句話收完', how: '手不用動。' });
+    // One that has none yet takes it.
+    const stairs = { blocks: [{ concept: 'stairs', hand: 'left', bars: [1] }], steps: [{ title: '左手', text: '走樓梯。' }], chords: [] };
+    expect((await call('save_analysis', analysis({ ...stairs, concepts: [{ ...concept, id: 'stairs', name: '走樓梯' }] }))).isError).toBeFalsy();
+    expect((await call('save_analysis', analysis({ ...stairs, concepts: [{ id: 'stairs', effect: '一步一步推高' }] }))).isError).toBeFalsy();
+    expect(b.records.get('concept/stairs')!.data).toMatchObject({ effect: '一步一步推高' });
+  });
+
+  it('keeps Luke’s 練好了 marks when the steps stay the same', async () => {
+    await call('save_analysis', analysis());
+    const first = fromRow<Analysis>(b.records.get('analysis/s1')!);
+    const r = await call('save_analysis', analysis(why));
+    expect(r.text).toContain('Luke keeps his 練好了 marks');
+    const second = fromRow<Analysis>(b.records.get('analysis/s1')!);
+    expect(second.at).toBeGreaterThan(first.at);
+    expect(second.stepsAt).toBe(first.at);
+    await call('save_analysis', analysis({ steps: [{ title: '換一步', text: '新的練法。' }] }));
+    expect(fromRow<Analysis>(b.records.get('analysis/s1')!).stepsAt).toBeUndefined();
   });
 
   it('says what is wrong instead of saving half an analysis', async () => {
@@ -430,6 +515,14 @@ describe('看懂這首 and 樂理本', () => {
     await bad({ chords: [{ measure: 2, name: 'C', degree: 'V' }] }, /degree/);
     await bad({ steps: [{ title: 'x', text: 'y', blocks: ['nope'] }] }, /not one of this song/);
     await bad({ sections: [{ label: 'A', kind: 'pre-chorus', from: 1, text: 'x' }] }, /kind/);
+    const blk = why.blocks[0];
+    await bad({ ...why, blocks: [{ ...blk, spots: [{ from: 1, text: 'a' }, { from: 2, text: 'b' }, { from: 3, text: 'c' }, { from: 4, text: 'd' }] }] }, /spots: at most 3/);
+    await bad({ ...why, blocks: [{ ...blk, spots: [{ from: 99, text: 'a' }] }] }, /spots\[0\]\.from: no measure 99/);
+    await bad({ ...why, blocks: [{ ...blk, alt: { a: blk.alt.a, text: 'x' } }] }, /alt\.b is required/);
+    await bad({ ...why, blocks: [{ ...blk, play: [[0, 1, [60, 64]]] }] }, /chord needs a bass note/);
+    await bad({ ...why, blocks: [{ ...blk, play: [[48, 1, 60]] }] }, /chord's MIDI notes/);
+    await bad({ ...why, blocks: [{ ...blk, why: 'あ'.repeat(141) }] }, /why is too long/);
+    await bad({ ...why, concepts: [{ ...concept, effect: 'あ'.repeat(21) }] }, /effect is too long/);
     expect(b.records.has('analysis/s1')).toBe(false);
     expect(b.records.has('concept/cadence-4-5-1')).toBe(false);
   });

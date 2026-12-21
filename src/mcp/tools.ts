@@ -71,7 +71,7 @@ export const TOOLS: Tool[] = [
       if (!list.length) return q ? `No score matches "${q}".` : 'The library is empty.';
       const lines = list.map((s) => {
         const an = analysed.get(s.id);
-        const look = s.music ? (an ? `, analysed ${new Date(an.at).toISOString().slice(0, 10)}` : ', not analysed') : '';
+        const look = s.music ? (an ? `, analysed ${new Date(an.at).toISOString().slice(0, 10)}${an.blocks.some((b) => b.why) ? '' : ' (no 為什麼 yet)'}` : ', not analysed') : '';
         const play = s.music ? `playable ${s.music.measures ?? '?'} measures, ${s.music.fixes} fixes${look}` : s.omr?.status === 'running' ? 'recognising…' : s.omr?.status === 'failed' ? 'recognition failed' : 'picture only';
         const cs = (s.categoryIds ?? []).map((id) => catName.get(id)).filter(Boolean).join('/');
         const ver = s.versionOf ? `${s.versionLabel || '簡單版'}, ` : '';
@@ -102,7 +102,11 @@ export const TOOLS: Tool[] = [
       const { rec } = await lib.annotations(id, 0);
       const sugg = (rec?.items ?? []).filter((i) => !i.del && i.by === 'elma');
       const an = score.music ? (await analysedAt(lib)).get(id) : undefined;
-      const look = !score.music ? '' : an ? `\n看懂這首: analysed ${new Date(an.at).toISOString().slice(0, 10)} (${an.blocks.length} 積木, ${an.steps.length} steps); get_analysis reads it` : '\n看懂這首: not analysed yet (save_analysis)';
+      const look = !score.music
+        ? ''
+        : an
+          ? `\n看懂這首: analysed ${new Date(an.at).toISOString().slice(0, 10)} (${an.blocks.length} 積木, ${an.steps.length} steps${an.blocks.some((b) => b.why) ? '' : '; no 為什麼 yet'}); get_analysis reads it`
+          : '\n看懂這首: not analysed yet (save_analysis)';
       return scoreSummary(score, cats, music, sugg.filter((i) => i.s).length, sugg.filter((i) => !i.s).length) + look;
     },
   },
@@ -374,16 +378,23 @@ export const TOOLS: Tool[] = [
 
 How to analyse: get_theory_book first; read_music every measure; group identical left-hand measures; name chords from the bass plus the strong-beat melody notes (use printed chord names when the sheet has them, printed:true); check against a published chord chart when you can. Write everything for Luke in 繁體中文, note names in ドレミ, chords as numbers 1–7 (like 簡譜, with the chord name beside); Roman numerals only in a concept's formal name. Every claim names its measures.
 
+為什麼用在這裡 (Luke asked to know WHY a song uses each 積木 where it does). It is partly interpretation, and エルマ labels it so. Rules:
+- Tie every reason to measures. Scores WITH lyrics: tie it to the lyric too, quoting at most one short phrase in Japanese as printed with its Chinese meaning beside it, e.g. 「恐れない」（不害怕）. Scores WITHOUT lyrics: only what can be heard or seen — where it is, high or low, how it is played, how it differs from other places.
+- Say how it sounds (聽起來), never what the composer wanted or meant.
+- 比一比 (alt): prefer two real places in this same song (both ways real; say where in note). Only when the song has no such pair, make b a "what if" and set hypothetical: true.
+- No special reason: one short sentence. Do not pad; not every 積木 has a story.
+- One 積木, one wording: a concept's effect and principle are written once (the first song that uses it) and reused; they are not overwritten later. Where a song uses it unlike the usual, give the block its own effect.
+
 Fields:
 - headline: the one sentence that makes the song small (≤40 chars), e.g. 67 小節，其實只有 5 種段落.
 - stats: two facts [{value, unit, label}], e.g. {value:"6", unit:"種", label:"左手的走法"}. エルマ adds a third: how many 積木 Luke has practised.
 - key: e.g. "C 大調". note: one line on the key and where the chords come from (printed or worked out).
-- sections: in PLAY order (repeats written out), each {label (A, B… as printed), kind (${KIND_ORDER.join(' | ')}; same material = same kind = same colour), from, to (measures to jump to), len (measures played, default to−from+1), where (optional words, e.g. 反覆第 1–7 小節，接第 21 小節), text (what it is and which section it equals)}.
-- concepts: 積木 that are new to the 樂理本, or whose words you improve: {id (lowercase-dashes, fixed forever, e.g. cadence-4-5-1), name (plain words, ≤8 chars, e.g. 回家三步), sig (e.g. 4→5→1), formal (e.g. IV–V–I（下屬→屬→主）), group (harmony | left | melody | rhythm), what (是什麼), how (怎麼記), try (optional next thing to try)}. The same move in another key is the SAME 積木: reuse its id.
-- blocks: this song's 積木 in the order Luke should meet them (their ① ② … numbers follow this order; refer to them that way in texts), each {concept (id), hand (left | right | both | rhythm), bars (every measure where it is), count (optional words instead of "N 小節"), chords (e.g. "F → G → C"), keys {lo, hi (MIDI, 4–36 apart), marks [[midi, "4"], …]} for the keyboard picture, play [[midi, beats], …] for 聽聽看 (0 = rest), bpm, rhythm (16 sixteenths of one bar: x struck, - held, . rest) + rhythm_bar for rhythm 積木, what / how (only if this song needs its own words), also (where else Luke has met it, e.g. "Butter-Fly 第 45–47 小節：シ♭ → ド → ファ。")}. Explain 積木 Luke marked practised/known in one sentence; new ones fully.
+- sections: in PLAY order (repeats written out), each {label (A, B… as printed), kind (${KIND_ORDER.join(' | ')}; same material = same kind = same colour), from, to (measures to jump to), len (measures played, default to−from+1), where (optional words, e.g. 反覆第 1–7 小節，接第 21 小節), text (what it is and which section it equals), why (optional, ≤70 字: why the section is laid out this way; only where there is something to say)}.
+- concepts: 積木 that are new to the 樂理本, or whose words you improve: {id (lowercase-dashes, fixed forever, e.g. cadence-4-5-1), name (plain words, ≤8 chars, e.g. 回家三步), sig (e.g. 4→5→1), formal (e.g. IV–V–I（下屬→屬→主）), group (harmony | left | melody | rhythm), what (是什麼), how (怎麼記), effect (一句話效果: what it sounds like it does, ≤14 字, e.g. 慢慢往下沉，可以一直繞), principle (原理: why the ear hears it so, in 1–7 numbers, ≤100 字), try (optional next thing to try)}. The same move in another key is the SAME 積木: reuse its id. effect and principle are saved only while the 樂理本 has none for that 積木; get_theory_book shows them. A new 積木 needs them; add them to an existing one that has none.
+- blocks: this song's 積木 in the order Luke should meet them (their ① ② … numbers follow this order; refer to them that way in texts), each {concept (id), hand (left | right | both | rhythm), bars (every measure where it is), count (optional words instead of "N 小節"), chords (e.g. "F → G → C"), keys {lo, hi (MIDI, 4–36 apart), marks [[midi, "4"], …]} for the keyboard picture, play [[midi, beats], …] for 聽聽看 (0 = rest), bpm, rhythm (16 sixteenths of one bar: x struck, - held, . rest) + rhythm_bar for rhythm 積木, what / how (only if this song needs its own words), also (where else Luke has met it, e.g. "Butter-Fly 第 45–47 小節：シ♭ → ド → ファ。"), why (≤100 字: why THIS song uses it here — the kind of place, the mood or the lyric it goes with), spots (up to 3 places worth seeing — the first time, a change, the last time: [{from, to, text ≤50 字}]; the measures need not be in bars, e.g. the one place it is NOT used), alt (比一比, only when there is a real contrast: {a: {label ≤8, note (where it is and its chords, e.g. 平常 · Dm C B♭ Am), play}, b: {…}, text (one sentence on how they differ), hypothetical (true when b is not in this song)}; give its play items chords so bright and dark can be heard: [[bass, beats, [chord midis]], …]), effect (optional, ≤14 字: only when this song uses it unlike the concept's effect, e.g. 在這首反而是回家)}. play items may also be [bass, beats, [chord midis]]. Explain 積木 Luke marked practised/known in one sentence; new ones fully.
 - steps: 建議練法, usually five: left-hand skeleton → right-hand motif → hands together on the most repeated section → the remaining new spots → 蓋譜回想 (play from memory, again the next day). Each {title (≤20), text, parts [{from, to}] (A–B loops, up to 4), hand (both | right | left), pct (practice tempo %, e.g. 70), ramp (true: +5 % per clean round), blocks (concept ids it practises), tags (e.g. 不看譜), cue (one line shown on the score while practising)}.
 - chords: for the 樂理 layer on the score, every chord change {measure, note_id (the bass note it sits on, from read_music; or beat), name, degree (1–7, ♯5 / ♭7 when borrowed), printed (true if printed on the sheet), block (concept id it belongs to, if any)}.
-Measures are read_music numbers. Luke's own status (練過 / 熟了) is never set here.`,
+Measures are read_music numbers. Luke's own status (練過 / 熟了) is never set here. Re-saving with the same steps keeps his 練好了 marks on them; to add 為什麼 to an existing analysis, start from get_analysis and change only those fields.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -396,7 +407,7 @@ Measures are read_music numbers. Luke's own status (練過 / 熟了) is never se
           type: 'array',
           items: {
             type: 'object',
-            properties: { label: { type: 'string' }, kind: { type: 'string', enum: KIND_ORDER }, from: { type: ['integer', 'string'] }, to: { type: ['integer', 'string'] }, len: { type: 'integer' }, where: { type: 'string' }, text: { type: 'string' } },
+            properties: { label: { type: 'string' }, kind: { type: 'string', enum: KIND_ORDER }, from: { type: ['integer', 'string'] }, to: { type: ['integer', 'string'] }, len: { type: 'integer' }, where: { type: 'string' }, text: { type: 'string' }, why: { type: 'string' } },
             required: ['label', 'kind', 'from', 'text'],
           },
         },
@@ -404,7 +415,18 @@ Measures are read_music numbers. Luke's own status (練過 / 熟了) is never se
           type: 'array',
           items: {
             type: 'object',
-            properties: { id: { type: 'string' }, name: { type: 'string' }, sig: { type: 'string' }, formal: { type: 'string' }, group: { type: 'string', enum: ['harmony', 'left', 'melody', 'rhythm'] }, what: { type: 'string' }, how: { type: 'string' }, try: { type: 'string' } },
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              sig: { type: 'string' },
+              formal: { type: 'string' },
+              group: { type: 'string', enum: ['harmony', 'left', 'melody', 'rhythm'] },
+              what: { type: 'string' },
+              how: { type: 'string' },
+              effect: { type: 'string' },
+              principle: { type: 'string' },
+              try: { type: 'string' },
+            },
             required: ['id'],
           },
         },
@@ -426,6 +448,20 @@ Measures are read_music numbers. Luke's own status (練過 / 熟了) is never se
               what: { type: 'string' },
               how: { type: 'string' },
               also: { type: 'string' },
+              effect: { type: 'string' },
+              why: { type: 'string' },
+              spots: { type: 'array', maxItems: 3, items: { type: 'object', properties: { from: { type: ['integer', 'string'] }, to: { type: ['integer', 'string'] }, text: { type: 'string' } }, required: ['from', 'text'] } },
+              alt: {
+                type: 'object',
+                properties: {
+                  a: { type: 'object', properties: { label: { type: 'string' }, note: { type: 'string' }, play: { type: 'array', items: { type: 'array' } } }, required: ['label', 'play'] },
+                  b: { type: 'object', properties: { label: { type: 'string' }, note: { type: 'string' }, play: { type: 'array', items: { type: 'array' } } }, required: ['label', 'play'] },
+                  text: { type: 'string' },
+                  hypothetical: { type: 'boolean' },
+                  bpm: { type: 'number' },
+                },
+                required: ['a', 'b', 'text'],
+              },
             },
             required: ['concept', 'hand', 'bars'],
           },
@@ -466,6 +502,9 @@ Measures are read_music numbers. Luke's own status (練過 / 熟了) is never se
         `Saved the analysis of “${r.title}”: ${r.blocks} 積木, ${r.steps} steps, ${r.chords} chords.`,
         r.created.length ? `New in the 樂理本: ${r.created.join('、')}.` : '',
         r.updated.length ? `Updated: ${r.updated.join('、')}.` : '',
+        r.kept.length ? `Kept the 樂理本's existing wording (written once, not overwritten): ${r.kept.join('、')}.` : '',
+        r.withWhy < r.blocks ? `${r.blocks - r.withWhy} of ${r.blocks} 積木 have no why yet.` : '',
+        r.stepsKept ? 'The practice steps are unchanged, so Luke keeps his 練好了 marks.' : '',
         r.notPrinted ? `${r.notPrinted} chord${r.notPrinted > 1 ? 's' : ''} marked printed had no matching printed chord in that measure: shown as worked out.` : '',
         'Luke sees it under 看懂 and a card on the home page once the app syncs.',
       ];

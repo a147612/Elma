@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { barsText, circled, fifthsAfter, runs, staleBy, transposeChord } from './music/theory';
-import { blockCoach, blockViews, cleanDays, growthRows, markedCount, nudges, stepCoach, stepState, usesOf } from './theory';
+import { blockCoach, blockViews, cleanDays, growthRows, hasWhy, markedCount, nudges, readsWhy, spotBars, spotsFrom, stepCoach, stepState, usesOf } from './theory';
 import type { Analysis, Concept, Mastery, Score, Session } from './types';
 
 const sync = { updatedAt: 1, deleted: 0 as const, dirty: 0 as const };
@@ -121,6 +121,12 @@ describe('建議練法', () => {
     expect(stepState(A, { id: 'alg', steps: { at: 1, done: [0, 1, 2] } } as never, mastered({})).now).toBe(0);
   });
 
+  it('a later save with the same steps (adding 為什麼) keeps what was 練好了', () => {
+    const again = { ...A, at: 9000, stepsAt: 5000 };
+    expect(stepState(again, { id: 'alg', steps: { at: 5000, done: [0] } } as never, mastered({})).done).toEqual(new Set([0]));
+    expect(stepCoach(again, 1).at).toBe(5000);
+  });
+
   it('練這一步 and 練這一塊 set up A–B, hand and tempo', () => {
     const c = stepCoach(A, 0);
     expect(c).toMatchObject({ kind: 'step', step: 0, title: '第 1 步 · 左手兩小節', parts: [{ from: 13, to: 14 }], hand: 'left', pct: 70 });
@@ -150,5 +156,42 @@ describe('要標成熟了嗎？', () => {
     expect(nudges(A, [loop(at(1), 5, 3), loop(at(0), 5, 5)], mastered({}), now)).toEqual([]);
     const off = new Map([['home', { id: 'home', status: 'new', at: 0, nudgeOff: now - 1000, ...sync } as Mastery]]);
     expect(nudges(A, [loop(at(1), 5, 5, 14, 14), loop(at(0), 5, 5, 14, 14)], off, now)).toEqual([]);
+  });
+});
+
+describe('為什麼用在這裡', () => {
+  const withWhy: Analysis = {
+    ...A,
+    sections: [{ label: 'A', kind: 'verse', from: 1, to: 9, text: '主歌。' }],
+    blocks: [
+      { concept: 'home', hand: 'left', bars: [14, 18], why: '每一句唱完的地方。', spots: [{ from: 4, text: '第一次。' }, { from: 19, to: 20, text: '「恐れないままで」。' }] },
+      { concept: 'six', hand: 'left', bars: [13], effect: '在這首反而是回家' },
+      { concept: 'motif', hand: 'right', bars: [13] },
+    ],
+  };
+  const withEffect = new Map(concepts);
+  withEffect.set('home', { ...concepts.get('home')!, effect: '把一句話收完', principle: '5 想回 1。' });
+  withEffect.set('six', { ...concepts.get('six')!, effect: '從有點寂寞的地方開始' });
+
+  it('the effect is the song’s own when it has one, else the 樂理本’s', () => {
+    const v = blockViews(withWhy, withEffect, mastered({}), new Map(), score('alg', 'x'));
+    expect(v.map((b) => b.effect)).toEqual(['把一句話收完', '在這首反而是回家', undefined]);
+    expect(v[0].principle).toBe('5 想回 1。');
+    expect(v.map(hasWhy)).toEqual([true, true, false]);
+  });
+
+  it('old analyses say nothing, and are not labelled as a reading', () => {
+    expect(blockViews(A, concepts, mastered({}), new Map(), score('alg', 'x')).some(hasWhy)).toBe(false);
+    expect(readsWhy(A)).toBe(false);
+    expect(readsWhy(withWhy)).toBe(true);
+    expect(readsWhy({ ...A, sections: [{ label: 'J', kind: 'outro', from: 62, to: 67, text: 'x', why: '最後停在 ラ。' }] })).toBe(true);
+  });
+
+  it('opened from a measure on the score, that spot comes first and is marked', () => {
+    const spots = withWhy.blocks[0].spots;
+    expect(spotsFrom(spots, null).map((x) => [x.spot.from, x.hit])).toEqual([[4, false], [19, false]]);
+    expect(spotsFrom(spots, 20).map((x) => [x.spot.from, x.hit])).toEqual([[19, true], [4, false]]);
+    expect(spotsFrom(undefined, 3)).toEqual([]);
+    expect(spots!.map(spotBars)).toEqual(['4', '19–20']);
   });
 });

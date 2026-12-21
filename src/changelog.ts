@@ -10,6 +10,11 @@
 export type Release = { version: string; date: string; notes: string[] };
 
 export const CHANGELOG: Release[] = [
+  {
+    version: '0.9.3',
+    date: '2026-12-21T12:00+08:00',
+    notes: ['積木說明多了「為什麼」：這首歌為什麼在這裡用它，還可以按「比一比」聽差別', '樂理本的積木頁多了原理，和「每首歌怎麼用它」'],
+  },
   { version: '0.9.2', date: '2026-12-21T10:55+08:00', notes: ['「看懂這首」不會再誤說樂譜的小節數變了（すずめ）'] },
   {
     version: '0.9.1',

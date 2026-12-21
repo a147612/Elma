@@ -5653,9 +5653,13 @@ html[data-vt='fade']::view-transition-new(*) {
   grid-column: 2;
   font-size: var(--fs-caption);
   color: var(--sub);
-  white-space: nowrap;
+  line-height: 1.5;
+  /* the effect line can take two lines */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .th-blk__st {
   grid-row: 1 / span 2;
@@ -5813,6 +5817,243 @@ html[data-vt='fade']::view-transition-new(*) {
 }
 .th-qa--small {
   font-size: 13.5px;
+}
+
+/* 為什麼用在這裡: the effect in one line, this song's reason, the places worth
+   seeing, two ways to hear side by side, then the principle (folded once known) */
+.th-why {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.th-why > p {
+  margin: 0;
+}
+.th-why__lead {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+.th-spots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th-spot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: left;
+}
+.th-spot__bar {
+  min-width: 34px;
+  height: 24px;
+  margin-top: 1px;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  background: var(--chip);
+  font-size: 14.5px;
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+.th-spot.is-from .th-spot__bar {
+  background: var(--hl);
+}
+.th-cmp {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th-cmp__h {
+  font-size: var(--fs-caption);
+  color: var(--sub);
+}
+.th-cmp__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.th-cmp__b {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1.5px solid transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.th-cmp__b[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.th-cmp__b > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.th-cmp__b svg {
+  flex: none;
+  color: var(--accent);
+}
+.th-cmp__b small {
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  line-height: 1.4;
+}
+.th-cmp__tag {
+  font-style: normal;
+  font-weight: 400;
+  font-size: var(--fs-micro);
+  color: var(--sub);
+  background: var(--chip);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+.th-cmp p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.th-princ {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.th-princ > button {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--sub);
+  text-align: left;
+}
+.th-princ > button svg {
+  transition: transform 0.15s;
+}
+.th-princ > button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.th-princ p {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.th-interp {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--sub);
+  line-height: 1.5;
+}
+.th-interp--page {
+  padding: 0 4px;
+}
+.th-tobook {
+  align-self: flex-start;
+  padding: 0;
+  text-align: left;
+}
+.th-mapnote__why {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.th-tag-why {
+  height: 20px;
+  margin-top: 1px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--st-learning-bg);
+  color: var(--st-learning-fg);
+  font-size: 11.5px;
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+.th-map button[data-why] {
+  position: relative;
+}
+.th-map button[data-why]::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.55;
+}
+.th-uses {
+  display: flex;
+  flex-direction: column;
+}
+.th-use {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.th-use:first-child {
+  padding-top: 0;
+}
+.th-use:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.th-use__lead {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 15px;
+}
+.th-use p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.th-use__go {
+  align-self: flex-start;
+  padding: 2px 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .th-princ > button svg {
+    transition: none;
+  }
 }
 .th-bars {
   display: flex;

@@ -21,6 +21,7 @@ export function SongLook({
   onLook,
   onCoach,
   onShow,
+  startBlock,
 }: {
   score: Score;
   progress: Progress | null | undefined;
@@ -30,10 +31,12 @@ export function SongLook({
   onCoach: (c: CoachReq) => void;
   /** Go to the score at a measure, with this 積木 picked (or none). */
   onShow: (bar: number, concept: string | null) => void;
+  /** Open with this 積木's sheet (from the 樂理本's 看這首的說明). */
+  startBlock?: string | null;
 }) {
   const navigate = useNavigate();
   const theory = useSongTheory(score);
-  const [sheet, setSheet] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<string | null>(startBlock ?? null);
   const at = theory?.analysis.at;
   // The home card about a new analysis has been answered.
   useEffect(() => {
@@ -82,6 +85,7 @@ export function SongLook({
         <BlockSheet
           b={b}
           nudged={theory?.nudges.includes(b.id)}
+          lyrics={theory?.analysis.lyrics}
           onClose={() => setSheet(null)}
           onBar={(bar) => onShow(bar, b.id)}
           onShow={() => onShow(b.block.bars[0] ?? 1, b.id)}
