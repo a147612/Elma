@@ -280,6 +280,17 @@ function chordIn(doc: MeiDoc, c: Json, i: number, m: Measures, ids: Set<string>,
   return out;
 }
 
+/**
+ * The same JSON, whatever the order of each object's keys: a record read back
+ * from Postgres jsonb has its keys reordered (shortest first), so comparing
+ * JSON.stringify of a stored record with a freshly built one never matches.
+ */
+export function sameJson(a: unknown, b: unknown): boolean {
+  const sorted = (_k: string, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Json).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v;
+  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+}
+
 export type SaveResult = { title: string; blocks: number; steps: number; chords: number; created: string[]; updated: string[]; kept: string[]; notPrinted: number; withWhy: number; stepsKept: boolean };
 
 export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Promise<SaveResult> {
@@ -335,7 +346,7 @@ export async function saveAnalysis(lib: Library, scoreId: string, a: Json): Prom
   const prev = await lib.b.getRecord('analysis', scoreId);
   // The same steps as before: Luke's 練好了 marks stay with them.
   const old = prev && !prev.deleted ? fromRow<Analysis>(prev) : null;
-  const stepsKept = !!old && JSON.stringify(old.steps) === JSON.stringify(rec.steps);
+  const stepsKept = !!old && sameJson(old.steps, rec.steps);
   if (old && stepsKept) rec.stepsAt = old.stepsAt ?? old.at;
   await lib.b.putRecord(toRow('analysis', rec as unknown as Json, now, prev));
   const notPrinted = list(a.chords, 'chords', 0, 800).filter((c, i) => (c as Json).printed && !chords[i].printed).length;
