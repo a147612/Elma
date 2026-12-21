@@ -32,7 +32,7 @@ import { idOf, MeiDoc, restore } from '../../lib/music/mei';
 import { player, position, usePlayer } from '../../lib/music/player';
 import { measureAt } from '../../lib/music/schedule';
 import { measureOfTime, nearestPass, passTimes, startTime, timeNear } from '../../lib/music/cue';
-import { readMei, resetMusic, saveMei } from '../../lib/music/store';
+import { healMeasureCount, readMei, resetMusic, saveMei } from '../../lib/music/store';
 import { warmUp } from '../../lib/music/verovio';
 import { keyLabel } from '../../lib/music';
 import { markOpened, savePageItems, updatePractice, updateProgress, updateScore } from '../../lib/repo';
@@ -283,7 +283,9 @@ export function MusicViewer({
     readMei(score)
       .then((t) => {
         if (!alive) return;
-        setDoc(new MeiDoc(t));
+        const d = new MeiDoc(t);
+        setDoc(d);
+        void healMeasureCount(score.id, fileId, d.measures().length);
         setRev((r) => r + 1);
         undoStack.current = [];
         redoStack.current = [];
@@ -1737,6 +1739,7 @@ export function MusicViewer({
                   theory={theory}
                   progress={progress}
                   variant="panel"
+                  measures={doc?.measures().length}
                   sel={sel}
                   onBlock={pickBlock}
                   onDetails={setBlockSheet}
