@@ -7,6 +7,7 @@ import { DriveBackupSheet } from '../components/DriveBackupSheet';
 import { useImport } from '../components/ImportSheet';
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
+import { UpdateRows } from '../components/UpdateUI';
 import { useScores } from '../hooks/useLibrary';
 import { bytes, relative } from '../lib/format';
 import { micSupported } from '../lib/follow/mic';
@@ -264,12 +265,7 @@ export function Settings() {
       <section>
         <h2 className="form-section-label">關於</h2>
         <div className="form-group">
-          <div className="settings-row">
-            <span>エルマ</span>
-            <span className="value garamond" style={{ fontStyle: 'italic' }}>
-              v{__APP_VERSION__}
-            </span>
-          </div>
+          <UpdateRows />
         </div>
         <p className="form-caption" style={{ marginTop: 8 }}>
           沿著譜，慢慢走一段路。

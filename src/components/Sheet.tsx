@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { hold } from '../lib/busy';
 import { EASE, EASE_SHEET, exitGhost, reduced, spring, Velocity, type Spring } from '../lib/motion';
 import { IconClose } from './Icons';
 
@@ -28,6 +29,9 @@ export function Sheet({ title, onClose, children, footer, wide, action }: Props)
   const titleId = useId();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+
+  // A new version is not swapped in (a reload) while a sheet is open.
+  useEffect(() => hold('sheet'), []);
 
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
