@@ -6288,3 +6288,98 @@ html[data-vt='fade']::view-transition-new(*) {
   align-items: center;
   gap: 2px;
 }
+
+/* ==== app updates: notes with a button, 設定 › 關於, 更新紀錄 ================================ */
+
+.toast--act {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 6px 6px 16px;
+  white-space: nowrap;
+}
+.toast__v {
+  font-style: italic;
+  font-size: var(--fs-lead);
+}
+.toast__act {
+  border: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-m);
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  color: var(--bg);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  cursor: pointer;
+}
+.toast__act:active {
+  background: color-mix(in srgb, var(--bg) 26%, transparent);
+}
+/* Inside a score: above the player bar. A phone on its side has the bar as a rail on the right. */
+.toast.toast--score {
+  bottom: calc(var(--safe-bottom) + 92px);
+}
+@media (orientation: landscape) and (max-height: 519px) {
+  .toast.toast--score {
+    bottom: calc(var(--safe-bottom) + 14px);
+  }
+}
+
+.update-ready .btn {
+  flex: none;
+}
+.update-ready__v {
+  font-style: italic;
+  font-size: 1.08em;
+}
+
+.changelog {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.changelog > li {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.changelog > li:first-child {
+  padding-top: 2px;
+}
+.changelog > li:last-child {
+  border-bottom: none;
+}
+.changelog__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.changelog__v {
+  font-style: italic;
+  font-size: var(--fs-h3);
+}
+.changelog__when {
+  margin-left: auto;
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  white-space: nowrap;
+}
+.changelog__tag {
+  font-size: var(--fs-micro);
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.changelog ul {
+  margin: 6px 0 0;
+  padding-left: 1.2em;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+}
+.changelog > li:not(.is-new) ul {
+  color: var(--sub);
+}

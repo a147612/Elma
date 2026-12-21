@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Session as AuthSession, User } from '@supabase/supabase-js';
+import { hold, holding } from '../busy';
 import { db, getMeta, setMeta, tableFor } from '../db';
 import { mergeItems, sameItems } from '../annot/model';
 import { onLocalChange, stamp } from '../repo';
@@ -144,6 +145,7 @@ async function runSync() {
     return;
   }
   running = true;
+  const release = hold('sync');
   setStatus({ state: 'syncing', error: null });
   try {
     await pull();
@@ -158,6 +160,7 @@ async function runSync() {
     setStatus({ state: navigator.onLine ? 'error' : 'offline', error: errorText(e) });
   } finally {
     running = false;
+    release();
     if (again) {
       again = false;
       requestSync(500);
@@ -352,14 +355,16 @@ export async function missingFiles(): Promise<{ ref: FileRef; ownerId: string }[
   return out;
 }
 
-export async function downloadAll(onProgress: (done: number, total: number) => void) {
-  const list = await missingFiles();
-  let done = 0;
-  onProgress(0, list.length);
-  for (const { ref, ownerId } of list) {
-    await downloadFile(ref, ownerId);
-    onProgress(++done, list.length);
-  }
+export function downloadAll(onProgress: (done: number, total: number) => void) {
+  return holding('download', async () => {
+    const list = await missingFiles();
+    let done = 0;
+    onProgress(0, list.length);
+    for (const { ref, ownerId } of list) {
+      await downloadFile(ref, ownerId);
+      onProgress(++done, list.length);
+    }
+  });
 }
 
 // ---- auth --------------------------------------------------------------------

@@ -13,17 +13,18 @@ import { dayAndTime, dayKey, homeDate, minutes, relative, zhWeekday } from '../l
 import { keyLabel } from '../lib/music';
 import type { Analysis, Mastery, Progress, Score, Session } from '../lib/types';
 import { openScore } from '../lib/openScore';
+import { reloadedForUpdate } from '../lib/appUpdate';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Only once each time the app opens: coming back to this tab does not replay it. */
+/** Only once each time the app opens: coming back to this tab, or the reload that swaps in a new version, does not replay it. */
 let drawnIn = false;
 
 /** The week's dots light up left to right. */
 function useDrawIn(ready: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!ready || drawnIn) return;
+    if (!ready || drawnIn || reloadedForUpdate()) return;
     drawnIn = true;
     const root = ref.current;
     if (!root || reduced()) return;

@@ -15,6 +15,7 @@ import {
   type CropView,
   type Pic,
 } from '../lib/coverCrop';
+import { hold } from '../lib/busy';
 import { EASE, EASE_SHEET, exitGhost, reduced, spring, type Spring } from '../lib/motion';
 import { IconClose, IconMinus, IconPlus } from './Icons';
 
@@ -465,6 +466,8 @@ export function CoverCropper({ pic, start, name, onDone, onCancel }: Props) {
   // A mouse or trackpad (not a finger on a tablet): mention the wheel and the keys.
   const [fine] = useState(() => matchMedia('(hover: hover) and (pointer: fine)').matches);
 
+  // No update reload while choosing the crop.
+  useEffect(() => hold('sheet'), []);
   useEffect(() => {
     const u = URL.createObjectURL(pic.blob);
     setUrl(u);

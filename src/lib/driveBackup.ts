@@ -1,3 +1,4 @@
+import { holding } from './busy';
 import { cloudUserId, syncNow } from './sync/sync';
 import { supabase } from './sync/supabase';
 import type { DriveStatus } from '../backup/server';
@@ -52,20 +53,24 @@ export async function connectDrive(): Promise<void> {
 }
 
 /** Push this device's changes first, so the backup has them. */
-export async function backupNow(): Promise<{ started: boolean; running?: boolean }> {
-  await syncNow().catch(() => {});
-  return call('run', {});
+export function backupNow(): Promise<{ started: boolean; running?: boolean }> {
+  return holding('backup', async () => {
+    await syncNow().catch(() => {});
+    return call<{ started: boolean; running?: boolean }>('run', {});
+  });
 }
 
 export function previewRestore(backup: string, mode: RestoreMode): Promise<RestoreResult> {
   return call('restore', { backup, mode, dry: true });
 }
 
-export async function restoreBackup(backup: string, mode: RestoreMode): Promise<RestoreResult & { busy?: boolean; error?: string }> {
-  await syncNow().catch(() => {});
-  const r = await call<RestoreResult & { busy?: boolean; error?: string }>('restore', { backup, mode });
-  if (!r.busy) await syncNow().catch(() => {});
-  return r;
+export function restoreBackup(backup: string, mode: RestoreMode): Promise<RestoreResult & { busy?: boolean; error?: string }> {
+  return holding('restore', async () => {
+    await syncNow().catch(() => {});
+    const r = await call<RestoreResult & { busy?: boolean; error?: string }>('restore', { backup, mode });
+    if (!r.busy) await syncNow().catch(() => {});
+    return r;
+  });
 }
 
 export function disconnectDrive(): Promise<{ ok: boolean }> {

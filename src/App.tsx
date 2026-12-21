@@ -5,6 +5,7 @@ import { AppShell } from './components/AppShell';
 import { ImportProvider } from './components/ImportSheet';
 import { SongMenuHost } from './components/SongMenu';
 import { ToastHost } from './components/Toast';
+import { UpdateHost } from './components/UpdateUI';
 import { Home } from './pages/Home';
 import { Concept } from './pages/Concept';
 import { Journal } from './pages/Journal';
@@ -47,6 +48,7 @@ export function App() {
           />
         </Routes>
         <SongMenuHost />
+        <UpdateHost />
         <ToastHost />
       </ImportProvider>
     </HashRouter>

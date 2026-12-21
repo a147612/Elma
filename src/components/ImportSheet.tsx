@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ACCEPT, commitDraft, draftFromImages, draftsFromFiles, isImage, type ImportDraft } from '../lib/importer';
 import { createFromMusicXml, isMusicXmlFile } from '../lib/music/store';
+import { useBusy } from '../lib/busy';
 import { maybeAutoOmr } from '../lib/omr';
 import { emptyScoreInput, type ScoreInput } from '../lib/repo';
 import { Switch } from './Bits';
@@ -33,6 +34,7 @@ type Stage = 'choose' | 'loading' | 'edit' | 'saving';
 
 function ImportSheet({ initialFiles, categoryId, onClose }: { initialFiles?: File[]; categoryId: string | null; onClose: () => void }) {
   const [stage, setStage] = useState<Stage>(initialFiles?.length ? 'loading' : 'choose');
+  useBusy('import', stage === 'loading' || stage === 'saving');
   const [drafts, setDrafts] = useState<ImportDraft[]>([]);
   const [single, setSingle] = useState<ScoreInput>(() => ({ ...emptyScoreInput(), categoryIds: categoryId ? [categoryId] : [] }));
   const [shared, setShared] = useState<ScoreInput>(() => ({ ...emptyScoreInput(), categoryIds: categoryId ? [categoryId] : [] }));

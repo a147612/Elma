@@ -36,6 +36,8 @@ import { readMei, resetMusic, saveMei } from '../../lib/music/store';
 import { warmUp } from '../../lib/music/verovio';
 import { keyLabel } from '../../lib/music';
 import { markOpened, savePageItems, updatePractice, updateProgress, updateScore } from '../../lib/repo';
+import { beforeUpdate } from '../../lib/appUpdate';
+import { useBusy } from '../../lib/busy';
 import type { AnnotItem, Hands, PracticePrefs, Progress, Score } from '../../lib/types';
 import { loopTimes } from '../../lib/follow/events';
 import type { Follower, FollowUpdate } from '../../lib/follow/follower';
@@ -237,6 +239,8 @@ export function MusicViewer({
   const [tab, setTab] = useState<PanelTab>(look && layout === 'wide' ? 'look' : 'info');
   const [annotating, setAnnotating] = useState(false);
   const [editing, setEditing] = useState(false);
+  useBusy('annotate', annotating);
+  useBusy('edit', editing);
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoSheet, setInfoSheet] = useState(false);
   const [omrOpen, setOmrOpen] = useState(false);
@@ -311,6 +315,8 @@ export function MusicViewer({
     saveTimer.current = setTimeout(() => void flush(), 1200);
   };
   useEffect(() => () => void flush(), [flush]);
+  // 現在更新: note edits still waiting for their save go in first.
+  useEffect(() => beforeUpdate(flush), [flush]);
 
   const apply: Apply = (_label, fn) => {
     if (!doc) return;

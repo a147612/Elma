@@ -1,7 +1,22 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
+
+/**
+ * version.json next to index.html: the version a waiting update brings, so
+ * 設定 can say 「新版本 v… 準備好了」. Not precached (json is not in the glob),
+ * and fetched with no-store.
+ */
+function versionFile(): Plugin {
+  return {
+    name: 'elma-version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: pkg.version }) + '\n' });
+    },
+  };
+}
 
 // Relative base so the same build works at https://<user>.github.io/Elma/
 // or any other sub-path. Routing uses the URL hash.
@@ -13,8 +28,11 @@ export default defineConfig({
   worker: { format: 'es' },
   plugins: [
     react(),
+    versionFile(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new version waits until エルマ sends SKIP_WAITING at a quiet moment
+      // (lib/appUpdate registers the worker and decides when).
+      registerType: 'prompt',
       injectRegister: false,
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {

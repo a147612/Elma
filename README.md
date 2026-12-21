@@ -153,6 +153,12 @@ App 用的是 publishable key（設計上就是公開的，會出現在網頁裡
 
 推到 `main` 後，`.github/workflows/deploy.yml` 會測試、建置並發布到 GitHub Pages。第一次要到 repo 的 **Settings › Pages › Source** 選 **GitHub Actions**。
 
+### 新版本怎麼換上
+
+已經打開的エルマ會在背景下載新版本，挑不打擾的時機自己換上（重新載入一次），換好後底下會出現「已更新到 vX」。規則在 [`src/lib/appUpdate.ts`](src/lib/appUpdate.ts)：打開或切回來 10 秒內還沒碰畫面、換頁、或 1 分鐘沒動時才換；琴譜開著、節拍器在響、有面板開著、正在打字、匯入／上傳／備份／同步進行中時不換。各功能用 [`src/lib/busy.ts`](src/lib/busy.ts) 登記自己正在忙。
+
+**每次發布都要寫更新紀錄**：把 `package.json` 的版本號加一，並在 [`src/changelog.ts`](src/changelog.ts) 最上面加一筆同樣版本號的紀錄，用一兩句白話寫 Luke 在 App 裡感覺得到的改動（只改 Claude 連線、辨識伺服器這類幕後的部分時，`notes: []`，不會列出來）。測試會檢查這件事。
+
 ## 開發
 
 ```bash

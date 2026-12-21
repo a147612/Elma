@@ -7,6 +7,8 @@
 // the system drops it: the app was hidden, or the lock was released for any
 // other reason. If it still could not be had, the next touch asks again.
 
+import { hold } from './busy';
+
 type Sentinel = {
   readonly released: boolean;
   release(): Promise<void>;
@@ -17,6 +19,8 @@ type WakeLockApi = { request(type: 'screen'): Promise<Sentinel> };
 export type AwakeReason = 'play' | 'follow' | 'metronome';
 
 const wanted = new Set<AwakeReason>();
+/** The same reasons also keep a new version from being swapped in (lib/busy). */
+const busy = new Map<AwakeReason, () => void>();
 let lock: Sentinel | null = null;
 let asking = false;
 let retry: ReturnType<typeof setTimeout> | null = null;
@@ -89,12 +93,15 @@ function listen(on: boolean) {
 /** Keep the screen on for `reason`. Call from the tap that starts it, before any await. */
 export function keepAwake(reason: AwakeReason) {
   if (!wanted.size) listen(true);
+  if (!busy.has(reason)) busy.set(reason, hold(reason));
   wanted.add(reason);
   acquire();
 }
 
 /** `reason` no longer needs the screen on; the lock goes once nothing does. */
 export function letSleep(reason: AwakeReason) {
+  busy.get(reason)?.();
+  busy.delete(reason);
   if (!wanted.delete(reason) || wanted.size) return;
   listen(false);
   if (retry) clearTimeout(retry);

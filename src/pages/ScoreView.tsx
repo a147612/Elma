@@ -37,6 +37,8 @@ import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
 import { addSession, markOpened, updateProgress, updateScore } from '../lib/repo';
+import { beforeUpdate } from '../lib/appUpdate';
+import { useBusy } from '../lib/busy';
 import { collectDone, collectPractice, onFlushRequest } from '../lib/practice/log';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
@@ -211,10 +213,11 @@ export function useSessionTracker(scoreId: string, page: number) {
       const practice = collectPractice(scoreId);
       const done = collectDone(scoreId);
       if (total.current >= 30 || practice || done.length) {
-        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b), practice, done);
+        const saved = addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b), practice, done);
         total.current = 0;
         pages.current = new Set();
         startedAt.current = Date.now();
+        return saved;
       }
     };
     const onVis = () => {
@@ -224,12 +227,15 @@ export function useSessionTracker(scoreId: string, page: number) {
     const onHide = () => flush();
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onHide);
-    const off = onFlushRequest(scoreId, () => flush(true));
+    const off = onFlushRequest(scoreId, () => void flush(true));
+    // 現在更新 inside a score: the sitting is written before the reload.
+    const offUpdate = beforeUpdate(() => flush());
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onHide);
       off();
-      flush();
+      offUpdate();
+      void flush();
     };
   }, [scoreId]);
 }
@@ -254,6 +260,7 @@ function Viewer({ score, place, onLook }: { score: Score; place: ViewPlace; onLo
   // ---- annotations ----
   const [params, setParams] = useSearchParams();
   const [annotating, setAnnotating] = useState(false);
+  useBusy('annotate', annotating);
   const [practiceTab, setPracticeTab] = useState(false);
   const [exporting, setExporting] = useState(false);
   const annPages = useScoreAnnotations(score.id) ?? NO_PAGES;

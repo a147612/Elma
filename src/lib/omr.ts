@@ -1,4 +1,5 @@
 import { toast } from '../components/Toast';
+import { holding } from './busy';
 import { db } from './db';
 import { loadImage } from './images';
 import { attachMusic, pickMovement } from './music/store';
@@ -117,7 +118,11 @@ async function scorePdf(score: Score): Promise<Blob> {
 }
 
 /** Start recognising a score. Throws with a message for the person. */
-export async function startOmr(score: Score): Promise<void> {
+export function startOmr(score: Score): Promise<void> {
+  return holding('omr', () => uploadForOmr(score));
+}
+
+async function uploadForOmr(score: Score): Promise<void> {
   if (score.source === 'musicxml') return;
   const uid = cloudUserId();
   if (!supabase || !uid) throw new Error('要先在「設定」登入雲端同步，才能辨識。');
