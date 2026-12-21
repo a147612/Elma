@@ -30,6 +30,11 @@ function meiBlob(text: string): Blob {
   return new Blob([gzipSync(strToU8(text), { level: 6 })], { type: MEI_MIME });
 }
 
+/** How many measures an MEI text has (the MCP server counts the same way). */
+export function countMeasures(text: string): number | undefined {
+  return text.match(/<measure\b/g)?.length;
+}
+
 /** Store an edited score as a new file (files never change in place, so sync stays simple). */
 export async function saveMei(scoreId: string, text: string, fixesAdded: number): Promise<string | null> {
   const score = await db.scores.get(scoreId);
@@ -37,13 +42,27 @@ export async function saveMei(scoreId: string, text: string, fixesAdded: number)
   const old = score.music.file;
   const ref = await putFile(meiBlob(text), 'mei', scoreId, 'score.mei.gz');
   cache.set(ref.id, text);
-  await updateScore(scoreId, { music: { ...score.music, file: ref, fixes: Math.max(0, score.music.fixes + fixesAdded) } });
+  // Added or removed measures count too (the library and 看懂這首 use it).
+  const measures = countMeasures(text) ?? score.music.measures;
+  await updateScore(scoreId, { music: { ...score.music, file: ref, fixes: Math.max(0, score.music.fixes + fixesAdded), measures } });
   if (old.id !== score.music.original.id) {
     await db.files.delete(old.id);
     await queueRemoteDelete([old.id]);
     cache.delete(old.id);
   }
   return ref.id;
+}
+
+/**
+ * The stored measure count lags behind the file (saves before v0.7.5 / v0.9.2
+ * did not update it): put the loaded file's own count there.
+ */
+export async function healMeasureCount(scoreId: string, fileId: string, measures: number): Promise<void> {
+  if (!measures) return;
+  const score = await db.scores.get(scoreId);
+  const m = score?.music;
+  if (!m || m.file.id !== fileId || m.measures === measures) return;
+  await updateScore(scoreId, { music: { ...m, measures } });
 }
 
 /** MusicXML text or .mxl bytes from a file. */

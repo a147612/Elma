@@ -63,9 +63,21 @@ describe('words', () => {
   it('only big changes to the music make an analysis stale', () => {
     const s = score('x', 'x');
     expect(staleBy(A, s)).toBeNull();
-    expect(staleBy(A, { music: { ...s.music!, fixes: 4 } })).toBeNull();
-    expect(staleBy(A, { music: { ...s.music!, fixes: 12 } })).toContain('又修了 12 處');
+    expect(staleBy(A, { music: { ...s.music!, file: { id: 'g' }, fixes: 4 } as Score['music'] })).toBeNull();
+    expect(staleBy(A, { music: { ...s.music!, file: { id: 'g' }, fixes: 12 } as Score['music'] })).toContain('又修了 12 處');
     expect(staleBy(A, { music: { ...s.music!, original: { id: 'new' } } as Score['music'] })).toContain('重新辨識');
+  });
+
+  it('a stored measure count that lags behind does not make it stale', () => {
+    // すずめ: the stored count was still the recognised 75 while the analysed file had 76.
+    const s = score('x', 'x', { music: { file: { id: 'f' }, original: { id: 'o' }, fixes: 0, measures: 66 } } as Partial<Score>);
+    expect(staleBy(A, s)).toBeNull();
+    expect(staleBy(A, s, 67)).toBeNull();
+    // Edited since: the loaded score's own count wins over the stored one.
+    const edited = { music: { ...s.music!, file: { id: 'g' } } as Score['music'] };
+    expect(staleBy(A, edited, 67)).toBeNull();
+    expect(staleBy(A, edited, 68)).toBe('這份分析之後，樂譜從 67 小節變成 68 小節。');
+    expect(staleBy(A, edited)).toContain('變成 66 小節');
   });
 });
 

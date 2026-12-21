@@ -19,6 +19,8 @@ type Props = {
   progress: Progress | null | undefined;
   /** 看懂 page (phone) or side panel (wide). */
   variant: 'page' | 'panel';
+  /** The loaded score's measure count, when the score is open. */
+  measures?: number;
   /** Picked 積木 (panel: marked on the score). */
   sel?: string | null;
   onBlock: (id: string) => void;
@@ -30,13 +32,13 @@ type Props = {
   onBook: () => void;
 };
 
-export function AnalysisView({ score, theory, progress, variant, sel, onBlock, onDetails, onSection, onStep, onPracticeBlock, onBook }: Props) {
+export function AnalysisView({ score, theory, progress, variant, measures, sel, onBlock, onDetails, onSection, onStep, onPracticeBlock, onBook }: Props) {
   const a = theory.analysis;
   const blocks = theory.blocks;
   const marked = markedCount(a, theory.mastery);
   const total = new Set(blocks.map((b) => b.id)).size;
   const fresh = blocks.filter((b, i) => b.status === 'new' && blocks.findIndex((x) => x.id === b.id) === i).length;
-  const stale = staleBy(a, score);
+  const stale = staleBy(a, score, measures);
   const [sec, setSec] = useState<number | null>(a.sections.length ? 0 : null);
   const nudged = blocks.filter((b, i) => theory.nudges.includes(b.id) && blocks.findIndex((x) => x.id === b.id) === i);
   const steps = stepState(a, progress, theory.mastery);

@@ -67,12 +67,18 @@ export function familyOf(s: Pick<Score, 'id' | 'versionOf'>): string {
 /**
  * The music has changed a lot since the analysis: recognised again, measures
  * added or taken away, or many notes fixed. Small fixes do not count.
+ * `measures`: the loaded score's own count, when known. The stored count can
+ * lag behind (older saves did not update it), so it only counts once the file
+ * has changed since the analysis.
  */
-export function staleBy(a: Pick<Analysis, 'basis'>, s: Pick<Score, 'music'>): string | null {
+export function staleBy(a: Pick<Analysis, 'basis'>, s: Pick<Score, 'music'>, measures?: number): string | null {
   const m = s.music;
   if (!m) return null;
   if (m.original.id !== a.basis.original) return '這份分析之後，樂譜重新辨識過了。';
-  if (m.measures && a.basis.measures && m.measures !== a.basis.measures) return `這份分析之後，樂譜從 ${a.basis.measures} 小節變成 ${m.measures} 小節。`;
+  // Still the very file that was analysed: nothing can have changed.
+  if (m.file.id === a.basis.file) return null;
+  const now = measures || m.measures;
+  if (now && a.basis.measures && now !== a.basis.measures) return `這份分析之後，樂譜從 ${a.basis.measures} 小節變成 ${now} 小節。`;
   const more = m.fixes - a.basis.fixes;
   if (more >= 10) return `這份分析之後，樂譜又修了 ${more} 處。`;
   return null;

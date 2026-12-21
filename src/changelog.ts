@@ -10,6 +10,7 @@
 export type Release = { version: string; date: string; notes: string[] };
 
 export const CHANGELOG: Release[] = [
+  { version: '0.9.2', date: '2026-12-21T10:55+08:00', notes: ['「看懂這首」不會再誤說樂譜的小節數變了（すずめ）'] },
   {
     version: '0.9.1',
     date: '2026-12-21T10:30+08:00',
