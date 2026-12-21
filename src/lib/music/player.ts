@@ -289,6 +289,50 @@ function begin(at: number) {
   tick();
 }
 
+// ---- 聽聽看: a few notes of a 積木 -------------------------------------------------------
+
+let previewVoices: Voice[] = [];
+let previewTimers: ReturnType<typeof setTimeout>[] = [];
+let previewDone: (() => void) | null = null;
+
+export function stopPreview() {
+  const t = ctx?.currentTime ?? 0;
+  for (const v of previewVoices) v.stop(t, 0.08);
+  previewVoices = [];
+  previewTimers.forEach(clearTimeout);
+  previewTimers = [];
+  const done = previewDone;
+  previewDone = null;
+  done?.();
+}
+
+/**
+ * Play a short phrase (MIDI pitch, length in beats; pitch 0 is a rest) with the
+ * piano samples. `onNote` hears which one sounds now (null at the end). Must
+ * start from a tap. Playback of the score pauses.
+ */
+export async function preview(seq: [number, number][], bpm: number, onNote?: (i: number | null) => void): Promise<void> {
+  const c = audio();
+  void c.resume();
+  if (state.status === 'playing' || state.status === 'loading') player.pause();
+  stopPreview();
+  if (!piano!.ready) await piano!.load();
+  const beat = 60 / Math.max(30, Math.min(240, bpm));
+  let at = c.currentTime + 0.06;
+  const start = at;
+  seq.forEach(([m, d], i) => {
+    const len = Math.max(0.05, d * beat);
+    if (m > 0) {
+      const v = piano!.play(m, at, 0.62, at + len * 0.92);
+      if (v) previewVoices.push(v);
+      if (onNote) previewTimers.push(setTimeout(() => onNote(i), (at - c.currentTime) * 1000));
+    }
+    at += len;
+  });
+  previewDone = onNote ? () => onNote(null) : null;
+  previewTimers.push(setTimeout(() => stopPreview(), (at - start + 0.5) * 1000));
+}
+
 export function usePlayer(): PlayerState {
   return useSyncExternalStore(
     (fn) => {

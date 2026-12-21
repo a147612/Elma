@@ -24,11 +24,11 @@ export function useOmrReadiness(dep?: unknown): OmrReadiness | null {
 }
 
 /** Chip beside the layer chips of a picture score. */
-export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => void }) {
+export function PlayableChip({ score, onOpen, onLook }: { score: Score; onOpen: () => void; onLook?: (on: boolean) => void }) {
   useEffect(() => {
     if (score.omr?.status === 'running') pollSoon();
   }, [score.omr?.status]);
-  if (score.music && score.omr?.status !== 'running') return <ViewSwitch score={score} view="original" />;
+  if (score.music && score.omr?.status !== 'running') return <ViewSwitch score={score} view="original" onLook={onLook} />;
   if (score.omr?.status === 'running')
     return (
       <button className="layer-chip layer-chip--busy" onClick={onOpen}>
@@ -49,19 +49,31 @@ export function PlayableChip({ score, onOpen }: { score: Score; onOpen: () => vo
 }
 
 /**
- * 樂譜 ｜ 原譜: the two ways to look at a recognised score. It sits in the same
- * place in both views, so switching never moves the control under the finger.
+ * 樂譜 ｜ 原譜 ｜ 看懂: the ways to look at a recognised score. It sits in the same
+ * place in every view, so switching never moves the control under the finger.
+ * 原譜 only where there are pages; 看懂 only where it is a view of its own (not
+ * on a wide screen, where it is a tab of the side panel).
  */
-export function ViewSwitch({ score, view }: { score: Score; view: 'music' | 'original' }) {
-  const go = (v: 'music' | 'original') => v !== view && void updateProgress(score.id, { view: v });
+export function ViewSwitch({ score, view, pages = true, onLook }: { score: Score; view: 'music' | 'original' | 'look'; pages?: boolean; onLook?: (on: boolean) => void }) {
+  const go = (v: 'music' | 'original') => {
+    if (view === 'look') onLook?.(false);
+    if (v !== view) void updateProgress(score.id, { view: v });
+  };
   return (
-    <div className="view-switch" role="tablist" aria-label="看樂譜或原譜">
+    <div className="view-switch" role="tablist" aria-label={onLook ? '看樂譜、原譜或分析' : '看樂譜或原譜'}>
       <button role="tab" aria-selected={view === 'music'} onClick={() => go('music')}>
         <span aria-hidden="true">♪</span> 樂譜
       </button>
-      <button role="tab" aria-selected={view === 'original'} onClick={() => go('original')} title="原本的 PDF／圖片">
-        原譜
-      </button>
+      {pages && (
+        <button role="tab" aria-selected={view === 'original'} onClick={() => go('original')} title="原本的 PDF／圖片">
+          原譜
+        </button>
+      )}
+      {onLook && (
+        <button role="tab" aria-selected={view === 'look'} onClick={() => view !== 'look' && onLook(true)} title="這首的樂理分析和建議練法">
+          看懂
+        </button>
+      )}
     </div>
   );
 }

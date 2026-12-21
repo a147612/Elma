@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EASE, reduced } from '../lib/motion';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { TheoryBook } from '../components/theory/TheoryBook';
 import { openScore } from '../lib/openScore';
 import { IconBack, IconForward } from '../components/Icons';
 import { useScores, useSessions } from '../hooks/useLibrary';
@@ -10,8 +11,31 @@ import type { PracticeLog, Session } from '../lib/types';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 日記: the month at a glance, then what was practiced each day. The monthly 手紙 comes in a later phase. */
+/** 日記｜樂理本: a switch at the top of the tab. */
 export function Journal() {
+  const [params, setParams] = useSearchParams();
+  const book = params.get('book') === '1';
+  const pick = (b: boolean) => b !== book && setParams(b ? { book: '1' } : {}, { replace: true });
+  return (
+    <div className="page page--narrow">
+      <div className="page-head th-book-head">
+        <h1 className="page-title">{book ? '樂理本' : '日記'}</h1>
+        <div className="seg" role="tablist" aria-label="日記或樂理本">
+          <button role="tab" aria-selected={!book} onClick={() => pick(false)}>
+            日記
+          </button>
+          <button role="tab" aria-selected={book} onClick={() => pick(true)}>
+            樂理本
+          </button>
+        </div>
+      </div>
+      {book ? <TheoryBook /> : <Diary />}
+    </div>
+  );
+}
+
+/** 日記: the month at a glance, then what was practiced each day. The monthly 手紙 comes in a later phase. */
+function Diary() {
   const since = useMemo(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -32,15 +56,20 @@ export function Journal() {
       .map(([k, list]) => {
         const per = new Map<string, number>();
         const logs = new Map<string, PracticeLog[]>();
+        const done = new Map<string, string[]>();
         for (const s of list) {
           per.set(s.scoreId, (per.get(s.scoreId) ?? 0) + s.durationSec);
           if (s.practice) logs.set(s.scoreId, [...(logs.get(s.scoreId) ?? []), s.practice]);
+          if (s.done?.length) done.set(s.scoreId, [...(done.get(s.scoreId) ?? []), ...s.done]);
         }
         return {
           k,
           date: new Date(list[0].startedAt),
           total: list.reduce((a, s) => a + s.durationSec, 0),
-          songs: [...per.entries()].sort((a, b) => b[1] - a[1]).map(([id, sec]) => ({ id, sec, practice: practiceParts(logs.get(id)) })),
+          songs: [...per.entries()].sort((a, b) => b[1] - a[1]).map(([id, sec]) => {
+            const tags = [...(practiceParts(logs.get(id)) ?? []), ...new Set(done.get(id) ?? [])];
+            return { id, sec, practice: tags.length ? tags : null };
+          }),
         };
       });
   }, [sessions]);
@@ -49,10 +78,7 @@ export function Journal() {
   const titles = new Map(scores.map((s) => [s.id, s.title]));
 
   return (
-    <div className="page page--narrow">
-      <div className="page-head">
-        <h1 className="page-title">日記</h1>
-      </div>
+    <>
       {days.length > 0 && <MonthCalendar days={days} />}
       {days.length === 0 ? (
         <div className="card coming">
@@ -94,7 +120,7 @@ export function Journal() {
           </article>
         ))
       )}
-    </div>
+    </>
   );
 }
 

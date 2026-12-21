@@ -351,3 +351,86 @@ describe('import and recognition', () => {
     expect(r.text).toMatch(/GitHub token/);
   });
 });
+
+describe('看懂這首 and 樂理本', () => {
+  const concept = { id: 'cadence-4-5-1', name: '回家三步', sig: '4→5→1', formal: 'IV–V–I', group: 'harmony', what: '4 到 5 再回 1。', how: '記數字 4、5、1。' };
+  function analysis(extra: Record<string, unknown> = {}) {
+    const doc = storedMei();
+    const m1 = doc.measures()[0];
+    const lh = doc.all('note', m1).find((n) => doc.staffOf(n) === 2)!;
+    return {
+      score_id: 's1',
+      headline: '8 小節，其實只有 2 種段落',
+      stats: [{ value: '2', unit: '種', label: '左手的走法' }],
+      key: 'C 大調',
+      sections: [
+        { label: 'A', kind: 'verse', from: 1, to: 4, text: '主歌。' },
+        { label: 'B', kind: 'chorus', from: 5, to: 8, text: '副歌。' },
+      ],
+      concepts: [concept],
+      blocks: [{ concept: 'cadence-4-5-1', hand: 'left', bars: [2, 4, 8], chords: 'F → G → C', keys: { lo: 48, hi: 64, marks: [[53, '4'], [55, '5'], [60, '1']] }, play: [[53, 1], [55, 1], [60, 2]] }],
+      steps: [{ title: '左手兩小節', text: '邊彈邊唸 4、5、1。', parts: [{ from: 1, to: 2 }], hand: 'left', pct: 72, ramp: true, blocks: ['cadence-4-5-1'] }],
+      chords: [{ measure: 1, note_id: idOf(lh), name: 'C', degree: '1', block: 'cadence-4-5-1' }, { measure: 2, beat: 3, name: 'G', degree: '5' }],
+      ...extra,
+    };
+  }
+
+  it('starts empty and lists the new tools', async () => {
+    expect((await call('get_theory_book', {})).text).toMatch(/empty/);
+    const r = await rpc('tools/list');
+    const names = (r.body!.result!.tools as { name: string }[]).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['get_theory_book', 'get_analysis', 'save_analysis']));
+    expect((await call('list_scores', {})).text).toContain('not analysed');
+  });
+
+  it('saves an analysis and its 積木, and reads them back', async () => {
+    const r = await call('save_analysis', analysis());
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('New in the 樂理本: 回家三步');
+    const a = fromRow<{ at: number; basis: { file: string; measures: number }; blocks: { bars: number[] }[]; steps: { pct: number; parts: unknown[] }[]; chords: { note?: string; beat?: number }[] }>(b.records.get('analysis/s1')!);
+    expect(a.basis).toMatchObject({ file: 'mei1', measures: 8 });
+    expect(a.blocks[0].bars).toEqual([2, 4, 8]);
+    expect(a.steps[0]).toMatchObject({ pct: 70, parts: [{ from: 1, to: 2 }] });
+    expect(a.chords[0].note).toBeTruthy();
+    expect(a.chords[1].beat).toBe(3);
+    expect(b.records.get('concept/cadence-4-5-1')!.data).toMatchObject({ name: '回家三步', group: 'harmony' });
+    // Luke's own status is never written.
+    expect([...b.records.keys()].some((k) => k.startsWith('mastery/'))).toBe(false);
+    expect((await call('list_scores', {})).text).toMatch(/analysed \d{4}-\d\d-\d\d/);
+    expect((await call('get_score', { score_id: 's1' })).text).toContain('1 積木, 1 steps');
+    const json = JSON.parse((await call('get_analysis', { score_id: 's1' })).text);
+    expect(json.blocks[0].bars).toEqual([2, 4, 8]);
+    expect(json.chords[1]).toMatchObject({ measure: 2, degree: '5', beat: 3 });
+  });
+
+  it('shows Luke’s status in the 樂理本 and keeps it when a song is analysed again', async () => {
+    await call('save_analysis', analysis());
+    b.records.set('mastery/cadence-4-5-1', { kind: 'mastery', id: 'cadence-4-5-1', data: { status: 'practised', at: 5 }, updated_at: 5, deleted: false });
+    const book = (await call('get_theory_book', {})).text;
+    expect(book).toContain('cadence-4-5-1 · 回家三步 4→5→1');
+    expect(book).toContain('Luke: practised (練過)');
+    expect(book).toContain('夜明けの手紙 (3 bars, 左手)');
+    // Re-analysed without repeating the concept: it is still known, its words stay, the status stays.
+    const again = await call('save_analysis', analysis({ concepts: [{ id: 'cadence-4-5-1', how: '手不用動。' }] }));
+    expect(again.text).toContain('Updated: 回家三步');
+    expect(b.records.get('concept/cadence-4-5-1')!.data).toMatchObject({ name: '回家三步', what: '4 到 5 再回 1。', how: '手不用動。' });
+    expect(b.records.get('mastery/cadence-4-5-1')!.data).toMatchObject({ status: 'practised' });
+  });
+
+  it('says what is wrong instead of saving half an analysis', async () => {
+    const bad = async (extra: Record<string, unknown>, re: RegExp) => {
+      const r = await call('save_analysis', analysis(extra));
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(re);
+    };
+    await bad({ concepts: [] }, /not in the 樂理本/);
+    await bad({ concepts: [{ ...concept, id: 'Cadence 451' }] }, /lowercase/);
+    await bad({ blocks: [{ concept: 'cadence-4-5-1', hand: 'left', bars: [99] }] }, /no measure 99/);
+    await bad({ chords: [{ measure: 2, note_id: idOf(storedMei().all('note', storedMei().measures()[0])[0]), name: 'C', degree: '1' }] }, /not in measure 2/);
+    await bad({ chords: [{ measure: 2, name: 'C', degree: 'V' }] }, /degree/);
+    await bad({ steps: [{ title: 'x', text: 'y', blocks: ['nope'] }] }, /not one of this song/);
+    await bad({ sections: [{ label: 'A', kind: 'pre-chorus', from: 1, text: 'x' }] }, /kind/);
+    expect(b.records.has('analysis/s1')).toBe(false);
+    expect(b.records.has('concept/cadence-4-5-1')).toBe(false);
+  });
+});

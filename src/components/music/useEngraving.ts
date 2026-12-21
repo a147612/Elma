@@ -6,6 +6,7 @@ import { buildSchedule, factsOf, type Facts, type Schedule } from '../../lib/mus
 import { verovio } from '../../lib/music/verovio';
 import { capBreaks, capLines, LINE_SLACK, withForcedBreaks, withLineBreaks } from '../../lib/music/lines';
 import { addNoteNames, transposeArg, viewCopy, widenCjk } from '../../lib/music/view';
+import type { TheoryMarks } from '../../lib/music/theoryView';
 import type { NoteNames } from '../../lib/settings';
 import type { Hands } from '../../lib/types';
 
@@ -33,6 +34,8 @@ export type EngraveParams = {
   layout: MusicLayout | null;
   /** Staff space on screen, CSS px. */
   staffPx: number;
+  /** The 樂理 layer is on: room for its marks. */
+  theory?: TheoryMarks | null;
 };
 
 export type Engraving = {
@@ -131,9 +134,11 @@ export function useEngraving(p: EngraveParams): Engraving {
   const layoutOpts = p.layout ? layoutOptions(p.layout, p.staffPx) : null;
   const lines = p.layout?.kind === 'lines' ? p.layout : null;
   const musicKey = p.doc ? `${p.scoreId}|${p.rev}|${p.transpose}|${p.names}|${p.lyrics}|${p.showHidden}` : '';
+  // The 樂理 layer only changes what is drawn, not what is played.
+  const drawKey = musicKey && p.theory ? `${musicKey}|th:${p.theory.key}` : musicKey;
   // Line by line, where the lines break depends on the layout too: a new
   // layout is a new document. Pages are only laid out again.
-  const docKey = musicKey && lines ? `${musicKey}|${lines.perLine}|${JSON.stringify(layoutOpts)}` : musicKey;
+  const docKey = drawKey && lines ? `${drawKey}|${lines.perLine}|${JSON.stringify(layoutOpts)}` : drawKey;
   const layoutKey = layoutOpts ? `${docKey}|${JSON.stringify(layoutOpts)}` : '';
 
   useEffect(() => {
@@ -147,16 +152,16 @@ export function useEngraving(p: EngraveParams): Engraving {
         if (loadedDocKey.current === docKey) {
           pages = (await verovio.relayout(layoutOpts)).pages;
         } else {
-          let prep = prepared.current?.key === musicKey ? prepared.current : null;
+          let prep = prepared.current?.key === drawKey ? prepared.current : null;
           if (!prep) {
-            const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics });
+            const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics, theory: p.theory });
             const tr = transposeArg(p.transpose);
             if (p.names !== 'off') {
               // Only for the sounding pitches (after transposing): no lines needed.
               const r1 = await verovio.load(view, { ...layoutOpts, breaks: 'none' }, tr, { withPitches: true, returnMei: true });
               if (stale()) return;
-              prep = { key: musicKey, view, text: widenCjk(addNoteNames(r1.mei!, r1.pitches ?? {}, p.names)), transpose: '' };
-            } else prep = { key: musicKey, view, text: widenCjk(view), transpose: tr };
+              prep = { key: drawKey, view, text: widenCjk(addNoteNames(r1.mei!, r1.pitches ?? {}, p.names)), transpose: '' };
+            } else prep = { key: drawKey, view, text: widenCjk(view), transpose: tr };
             prepared.current = prep;
           }
           let text = prep.text;
