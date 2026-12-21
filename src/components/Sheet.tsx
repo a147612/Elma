@@ -33,6 +33,11 @@ export function Sheet({ title, onClose, children, footer, wide, action }: Props)
   // A new version is not swapped in (a reload) while a sheet is open.
   useEffect(() => hold('sheet'), []);
 
+  // Once, when the sheet opens. Not again when the parent hands in a new onClose
+  // (most pass an inline arrow): that happens on every render of the parent, and
+  // re-running this would pull focus out of a field being typed into. On an
+  // iPhone the keyboard opening resizes the window, the score viewer behind
+  // redraws, and the keyboard closed again at once (跳到 › 小節).
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });
@@ -40,7 +45,7 @@ export function Sheet({ title, onClose, children, footer, wide, action }: Props)
       if (e.key !== 'Escape') return;
       // Only the sheet closes: the viewer behind must not take Escape as 「返回」.
       e.stopPropagation();
-      onClose();
+      closeRef.current();
     };
     document.addEventListener('keydown', onKey);
     const overflow = document.body.style.overflow;
@@ -50,7 +55,7 @@ export function Sheet({ title, onClose, children, footer, wide, action }: Props)
       document.body.style.overflow = overflow;
       prev?.focus?.({ preventScroll: true });
     };
-  }, [onClose]);
+  }, []);
 
   // ---- coming and going ----
   const bgRef = useRef<HTMLDivElement>(null);

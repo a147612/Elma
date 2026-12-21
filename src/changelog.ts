@@ -10,6 +10,7 @@
 export type Release = { version: string; date: string; notes: string[] };
 
 export const CHANGELOG: Release[] = [
+  { version: '0.9.5', date: '2026-12-22T00:45+08:00', notes: ['手機上「跳到」的小節輸入框可以正常打字了，鍵盤不會一打開就收回去'] },
   { version: '0.9.4', date: '2026-12-21T12:00+08:00', notes: [] },
   {
     version: '0.9.3',
