@@ -10,6 +10,11 @@
 export type Release = { version: string; date: string; notes: string[] };
 
 export const CHANGELOG: Release[] = [
+  {
+    version: '0.9.6',
+    date: '2026-12-22T02:30+08:00',
+    notes: ['跟彈不再提早翻頁：手機直放時譜一行一行往上流，自己滑過的譜不會被搶回去', '平板、電腦雙頁跟彈時一次只換一頁；遇到反覆會先在下方給你看要接的那一行'],
+  },
   { version: '0.9.5', date: '2026-12-22T00:45+08:00', notes: ['手機上「跳到」的小節輸入框可以正常打字了，鍵盤不會一打開就收回去'] },
   { version: '0.9.4', date: '2026-12-21T12:00+08:00', notes: [] },
   {
