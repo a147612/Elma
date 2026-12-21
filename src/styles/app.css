@@ -6624,3 +6624,172 @@ html[data-vt='fade']::view-transition-new(*) {
 .changelog > li:not(.is-new) ul {
   color: var(--sub);
 }
+
+/* ---- 跟彈 (one page at a time): no page turns, the pages are one strip that flows up a line at a time ---- */
+.music-stage--strip {
+  display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  /* Same place as a page on its own (centred in the stage), so starting 跟彈 does not move anything. */
+  padding: 9px 12px;
+  /* A scroll bar would narrow the pages and lay them out again. */
+  scrollbar-width: none;
+}
+.music-stage--strip::-webkit-scrollbar {
+  display: none;
+}
+.music-stage--strip .music-page {
+  margin: 0 auto;
+  border-radius: 0;
+}
+.music-stage--strip .music-page:first-child {
+  border-top-left-radius: var(--r-xs);
+  border-top-right-radius: var(--r-xs);
+}
+.music-stage--strip .music-page:last-child {
+  border-bottom-left-radius: var(--r-xs);
+  border-bottom-right-radius: var(--r-xs);
+}
+.music-stage--strip .music-page + .music-page {
+  border-top: none;
+}
+.music-stage--strip .music-page:not(:last-child) {
+  border-bottom: none;
+}
+/* Where one page ends: a thin dashed line either side of its number. */
+.music-stage--strip .music-page:not(:last-child) .sheet-page__num::before,
+.music-stage--strip .music-page:not(:last-child) .sheet-page__num::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: calc(50% - 44px);
+  border-top: 1px dashed var(--line);
+}
+.music-stage--strip .sheet-page__num::before {
+  left: 14px;
+}
+.music-stage--strip .sheet-page__num::after {
+  right: 14px;
+}
+
+/* 「接下來」: the line a far jump (repeat, D.S., Coda, A–B) lands on, over the bottom line. */
+.flow-peek {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 4;
+  max-width: calc(100% - 24px);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: var(--r-m);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 -6px 24px rgba(20, 18, 12, 0.16);
+  overflow: hidden;
+  transform: translate(-50%, calc(100% + 24px));
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.24s,
+    visibility 0s 0.32s;
+  pointer-events: none;
+}
+.flow-peek.is-on {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.16s;
+}
+.flow-peek--lifted {
+  bottom: 70px;
+}
+[data-theme='dark'][data-night-paper='off'] .flow-peek {
+  background: #fffdf8;
+  color: #28262e;
+  --staff: #bdb4a3;
+  --note-name: #4f6f9c;
+  --lyric: #9a4b2a;
+}
+.flow-peek__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px 0;
+  font-size: var(--fs-small);
+  min-width: 0;
+}
+.flow-peek__badge {
+  flex: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: var(--r-xs);
+  padding: 1px 7px;
+  font-size: var(--fs-micro);
+}
+.flow-peek__line {
+  position: relative;
+  overflow: hidden;
+}
+.flow-peek__svg {
+  position: absolute;
+  left: 0;
+}
+.flow-peek rect.measure-next {
+  fill: var(--accent);
+  fill-opacity: 0.13;
+  stroke: none;
+}
+[data-theme='dark'] .flow-peek rect.measure-next {
+  fill-opacity: 0.2;
+}
+
+/* 「回到彈的地方」, once the line being played was scrolled off screen by hand. */
+.flow-back {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 5;
+  border: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-small);
+  padding: 9px 16px;
+  border-radius: var(--r-pill);
+  box-shadow: 0 4px 16px rgba(20, 18, 12, 0.25);
+  white-space: nowrap;
+  transform: translate(-50%, 80px);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s,
+    visibility 0s 0.25s;
+  pointer-events: none;
+}
+.flow-back.is-on {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.2s;
+  pointer-events: auto;
+}
+.flow-back--lifted {
+  bottom: 76px;
+}
+.music-viewer--lines .flow-back {
+  left: calc(50% - 39px - var(--safe-right) / 2);
+  bottom: calc(10px + var(--safe-bottom));
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-peek,
+  .flow-back {
+    transition: none;
+  }
+}

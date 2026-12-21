@@ -50,6 +50,9 @@ import { CueLayer } from './CueLayer';
 import { MeasureMenu } from './MeasureMenu';
 import { PracticePanel, SLOW_START } from './PracticePanel';
 import { useFollow } from './useFollow';
+import { useFlow, type FlowKind } from './useFlow';
+import { FlowBack, FlowPeekCard } from './FlowParts';
+import { nextPage, rollSpread, systemsOf } from '../../lib/follow/flow';
 import { EditPanel, type Apply } from './EditPanel';
 import { MARKS, MusicPage, PICKABLE } from './MusicPage';
 import { useEngraving, type MusicLayout } from './useEngraving';
@@ -447,24 +450,67 @@ export function MusicViewer({
     onUpdate: (u, f) => onFollow.current(u, f),
   });
   const following = follow.info.status === 'on';
+  /** 跟彈 is on (or asking for the microphone): the score moves with the player. */
+  const followOn = follow.info.status === 'on' || follow.info.status === 'starting';
+  // One page at a time while following: no page turns, the pages are one strip that flows up.
+  const strip = mode === 'single' && followOn && !editing;
+  const spreadFollow = mode === 'spread' && followOn;
 
   // ---- page ----
   const [page, setPage] = useState(1);
   const left = mode === 'spread' ? page - ((page - 1) % 2) : page;
   useSessionTracker(score.id, page);
-  const shown = mode === 'spread' ? [left, left + 1].filter((n) => n <= total) : mode === 'single' ? [page] : [];
+  /** Two pages while following: the one played stays, the other side already shows what comes next. */
+  const [roll, setRoll] = useState<[number, number] | null>(null);
+  const rollNow = spreadFollow ? roll : null;
+  const pair: [number, number] = rollNow ?? [left, left + 1];
+  const shown = mode === 'spread' ? pair.filter((n) => n <= total) : mode === 'single' ? [page] : [];
   const step = mode === 'spread' ? 2 : 1;
+  /** A turn 跟彈 asked for (not the reader's). */
+  const autoTurn = useRef<number | null>(null);
+  /** Two pages while following: the page being played, and the line on it (`page:line`). */
+  const [played, setPlayed] = useState<{ page: number; line: string } | null>(null);
+  const playedRef = useRef(played);
+  playedRef.current = played;
+  /**
+   * The reader turned the pages while following on two pages: the line played then. They are left
+   * alone while the page played is shown, and until a new line starts when it is not.
+   */
+  const [spreadHold, setSpreadHold] = useState<string | null>(null);
+  const spreadHoldRef = useRef(spreadHold);
+  spreadHoldRef.current = spreadHold;
   // Turning pages: the page follows the finger; taps, keys, pedals and playback slide it.
   const pager = usePageTurn({
     base: left,
     total,
     step,
-    onTurn: setPage,
-    enabled: mode === 'single' || mode === 'spread',
+    onTurn: (n) => {
+      if (autoTurn.current === n) autoTurn.current = null;
+      else if (spreadFollow) {
+        setSpreadHold(playedRef.current?.line ?? '');
+        setRoll(null);
+      }
+      setPage(n);
+    },
+    enabled: (mode === 'single' && !strip) || mode === 'spread',
     draggable: !editing,
     blocked: () => annotating && penRecentlyActive(),
   });
-  const go = (delta: 1 | -1) => pager.turn(delta);
+  useEffect(() => {
+    if (spreadFollow) return;
+    setRoll(null);
+    setSpreadHold(null);
+    setPlayed(null);
+    autoTurn.current = null;
+  }, [spreadFollow]);
+  /** Back or forward a page: in the strip, a page's height (by hand, so エルマ lets it be). */
+  const go = (delta: 1 | -1) => {
+    if (!strip) return pager.turn(delta);
+    const el = stageRef.current;
+    if (!el) return;
+    flow.byHand();
+    el.scrollBy({ top: delta * Math.max(120, el.clientHeight - 80), behavior: reduced() ? 'auto' : 'smooth' });
+  };
   useEffect(() => {
     if (page > total && eng.status === 'ready') setPage(total);
   }, [page, total, eng.status]);
@@ -476,13 +522,26 @@ export function MusicViewer({
   const relayouts = useRef(0);
   // Pages to draw.
   const [visibleLines, setVisibleLines] = useState<Set<number>>(new Set([1, 2, 3]));
+  const flowKind: FlowKind = strip ? 'strip' : mode === 'lines' && followOn ? 'lines' : null;
+  const flow = useFlow({
+    stageRef,
+    kind: flowKind,
+    center: bigLine,
+    onPage: setPage,
+    // A far jump's line, or a line heard before it was drawn.
+    need: (m) =>
+      void eng.pageOfMeasure(m).then((n) => {
+        if (n > 0) setVisibleLines((v) => (v.has(n) && v.has(n + 1) ? v : new Set([...v, n - 1, n, n + 1])));
+      }),
+  });
   useEffect(() => {
     if (eng.status !== 'ready') return;
-    if (mode === 'lines' || mode === 'scroll') eng.ensure([...visibleLines]);
+    if (strip) eng.ensure([page - 1, page, page + 1, page + 2, ...visibleLines]);
+    else if (mode === 'lines' || mode === 'scroll') eng.ensure([...visibleLines]);
     // The pages on either side slide in with the finger: have them ready.
     else eng.ensure([...shown, ...shown.map((n) => n + step), ...shown.map((n) => n - step), ...pager.slots.flatMap((sl) => [sl.n, sl.n + 1])]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eng.status, eng.layoutKey, eng.pages, page, mode, visibleLines, eng.ensure, pager.slots]);
+  }, [eng.status, eng.layoutKey, eng.pages, page, mode, strip, visibleLines, eng.ensure, pager.slots]);
 
   const onScroll = () => {
     const el = stageRef.current;
@@ -528,8 +587,16 @@ export function MusicViewer({
     [place],
   );
 
-  function reveal(n: number, smooth = false) {
-    if (mode === 'lines' || mode === 'scroll') {
+  /** Show page (or line) `n`. In the 跟彈 strip, `hand`: the reader asked for it, so エルマ lets it be. */
+  function reveal(n: number, smooth = false, hand = true) {
+    if (strip) {
+      setVisibleLines((v) => (v.has(n) ? v : new Set([...v, n - 1, n, n + 1])));
+      requestAnimationFrame(() => {
+        const el = stageRef.current?.querySelector(`[data-page="${n}"]`);
+        if (el) flow.showPage(el, smooth, hand);
+      });
+      if (hand) setPage(n);
+    } else if (mode === 'lines' || mode === 'scroll') {
       setVisibleLines((v) => new Set([...v, n - 1, n, n + 1, n + 2]));
       requestAnimationFrame(() =>
         stageRef.current?.querySelector(`[data-page="${n}"]`)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: mode === 'lines' && !bigLine ? 'start' : 'center' }),
@@ -553,7 +620,7 @@ export function MusicViewer({
         return;
       }
       settled.current = { key, mode, page: lines ? -1 : mode === 'spread' ? n - ((n - 1) % 2) : n, moving: !lines };
-      if (!lines || n > 1) reveal(n);
+      if (!lines || n > 1) reveal(n, false, false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eng.layoutKey, eng.status]);
@@ -641,7 +708,8 @@ export function MusicViewer({
           followRef.current = base;
           void eng.pageOfMeasure(base).then((n) => {
             if (n <= 0 || followRef.current !== base) return;
-            if (mode === 'lines' || mode === 'scroll') {
+            if (strip) flow.heard(base);
+            else if (mode === 'lines' || mode === 'scroll') {
               const el = stageRef.current?.querySelector(`[data-page="${n}"]`);
               stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x !== el && x.classList.remove('is-current'));
               el?.classList.add('is-current');
@@ -660,9 +728,9 @@ export function MusicViewer({
       stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x.classList.remove('is-current'));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, mode, eng.layoutKey]);
+  }, [playing, mode, strip, eng.layoutKey]);
 
-  // ---- 跟彈: turn pages with the player, a little early ----
+  // ---- 跟彈: move the score with the player ----
   const turnTarget = useRef<string | null>(null);
   onFollow.current = (u, f) => {
     if (u.round) {
@@ -681,34 +749,69 @@ export function MusicViewer({
     }
     if (u.pos < 0 || !u.heard) return;
     const e = f.events[u.pos];
-    // How far into this measure, and which measure comes next in play order.
-    let first = u.pos;
-    while (first > 0 && f.events[first - 1].pass === e.pass) first--;
-    let last = u.pos;
-    while (last + 1 < f.events.length && f.events[last + 1].pass === e.pass) last++;
-    const frac = (u.pos - first + 1) / (last - first + 1);
-    const nextM = f.events[(last + 1) % f.events.length]?.m ?? null;
     const target = e.m;
     turnTarget.current = target;
+    // The strip (one page) and one line at a time: a line at a time, as it is played.
+    if (flowKind) {
+      flow.heard(target, { steps: f.events, pos: u.pos, wrap: !!loop, numberOf });
+      return;
+    }
     void (async () => {
       const n = await eng.pageOfMeasure(target);
       if (n <= 0 || turnTarget.current !== target) return;
-      let show = n;
-      if (mode === 'single' || mode === 'spread') {
-        // In the last measure of a page (half played), show where the music goes next.
-        const nn = nextM && frac >= 0.5 ? await eng.pageOfMeasure(nextM) : n;
-        if (nn > 0 && nn !== n) show = nn;
-        if (turnTarget.current !== target) return;
-        pager.turnTo(show);
-      } else {
-        const el = stageRef.current?.querySelector(`[data-page="${show}"]`);
-        if (el?.classList.contains('is-current')) return;
-        stageRef.current?.querySelectorAll('.music-page.is-current').forEach((x) => x !== el && x.classList.remove('is-current'));
-        el?.classList.add('is-current');
-        reveal(show, true);
+      if (mode !== 'spread') {
+        pager.turnTo(n);
+        return;
       }
+      // Two pages: the page played never moves; from its second line on, the other side shows what comes next.
+      const line = systemsOf(eng.svg(n) ?? '').findIndex((ms) => ms.includes(target));
+      const key = `${n}:${line}`;
+      if (playedRef.current?.line !== key) setPlayed({ page: n, line: key });
+      const onShow = pairRef.current.includes(n);
+      const held = spreadHoldRef.current;
+      if (held !== null) {
+        // Turned by hand: not while the page played is there, nor before a new line starts.
+        if (onShow || held === key) return;
+        setSpreadHold(null);
+      }
+      if (!onShow) {
+        setRoll(null);
+        autoTurn.current = n;
+        pager.turnTo(n);
+        return;
+      }
+      if (pageRef.current !== n) setPage(n);
+      if (line < 1) return;
+      const nx = await nextPage(f.events, u.pos, n, eng.pageOfMeasure, !!loop);
+      if (turnTarget.current !== target) return;
+      const r = rollSpread(pairRef.current, n, line, nx, total);
+      if (r) setRoll(r);
     })();
   };
+  const pairRef = useRef(pair);
+  pairRef.current = pair;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  // The strip appears with the page that was on screen exactly where it was: nothing moves
+  // when 跟彈 starts; the pages after it wait below. Stopping turns pages again, on the page played.
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!strip || !el) return;
+    const p = el.querySelector<HTMLElement>(`[data-page="${pageRef.current}"]`);
+    if (p) el.scrollTop = Math.max(0, p.offsetTop - (el.clientHeight - p.offsetHeight) / 2);
+  }, [strip]);
+  // Two pages while following: the page that changes comes in softly; the other one does not move.
+  const lastPair = useRef<number[]>([]);
+  useLayoutEffect(() => {
+    const was = lastPair.current;
+    lastPair.current = rollNow ?? [];
+    if (!rollNow || !was.length || reduced()) return;
+    for (const k of rollNow) {
+      if (was.includes(k)) continue;
+      stageRef.current?.querySelector(`.turn__slot--cur [data-page="${k}"]`)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
+    }
+  }, [rollNow?.[0], rollNow?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Where the follower is: the notes just heard light up.
   useEffect(() => {
@@ -796,7 +899,7 @@ export function MusicViewer({
   const timeOfMeasure = (base: string): number | null => timeNear(eng.schedule, base, player.state.scoreId === score.id ? position() : null);
 
   const firstMeasureShown = (): string | null => {
-    if (mode === 'lines' || mode === 'scroll') {
+    if (mode === 'lines' || mode === 'scroll' || strip) {
       const el = stageRef.current;
       if (!el) return null;
       const top = el.getBoundingClientRect().top;
@@ -830,7 +933,7 @@ export function MusicViewer({
   const endTimer = useRef(0);
   const playedThrough = useRef(() => {});
   playedThrough.current = () => {
-    ended.current = { mode, left, top: stageRef.current?.scrollTop ?? 0 };
+    ended.current = { mode: strip ? 'strip' : mode, left, top: stageRef.current?.scrollTop ?? 0 };
     clearTimeout(endTimer.current);
     endTimer.current = window.setTimeout(() => backToStart.current(), END_PAUSE_MS);
   };
@@ -838,8 +941,8 @@ export function MusicViewer({
   backToStart.current = () => {
     const was = ended.current;
     ended.current = null;
-    if (!was || was.mode !== mode || player.state.status !== 'idle') return;
-    if (mode === 'lines' || mode === 'scroll') {
+    if (!was || was.mode !== (strip ? 'strip' : mode) || player.state.status !== 'idle') return;
+    if (mode === 'lines' || mode === 'scroll' || strip) {
       const el = stageRef.current;
       if (el && Math.abs(el.scrollTop - was.top) < 4) el.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
     } else if (left === was.left) pager.turnTo(1);
@@ -942,6 +1045,11 @@ export function MusicViewer({
     boxes.current.set(n, b);
     setBoxRev((r) => r + 1);
   }, []);
+  // Pages drawn, or laid out again: the line played goes back in its place.
+  useEffect(() => {
+    if (flowKind) flow.settle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flowKind, eng.layoutKey, boxRev]);
 
   // Paused (or a measure picked): a flag where ▶ starts, and the same wash as while playing.
   const cueBase = !playing && !following && !editing && !annotating && pl.scoreId === score.id && pl.status === 'paused' ? measureOfTime(eng.schedule, pl.at) : null;
@@ -1016,7 +1124,7 @@ export function MusicViewer({
         noteNames={settings.noteNames}
         editing={annotating}
         tools={tools}
-        scrollMode={mode === 'lines' || mode === 'scroll'}
+        scrollMode={mode === 'lines' || mode === 'scroll' || strip}
         onCommit={(page, next) => commitAnnot(page, next)}
       />
     ) : null;
@@ -1162,7 +1270,7 @@ export function MusicViewer({
         return;
       }
     }
-    if (mode === 'lines' || mode === 'scroll') {
+    if (mode === 'lines' || mode === 'scroll' || strip) {
       setChrome((c) => !c);
       return;
     }
@@ -1188,6 +1296,7 @@ export function MusicViewer({
         else if (annotating) (e.shiftKey ? redoAnnot : undoAnnot)();
         return;
       }
+      if (flowKind === 'lines' && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) flow.byHand();
       if (e.key === ' ') {
         e.preventDefault();
         togglePlay();
@@ -1253,12 +1362,16 @@ export function MusicViewer({
   const trLabel = transpose === 0 ? '原調' : transpose > 0 ? `+${transpose}` : `${transpose}`;
   const hasLyrics = useMemo(() => !!doc && doc.all('verse').length > 0, [doc, rev]);
 
-  const pageText = mode === 'spread' && left + 1 <= total ? `第 ${left}–${left + 1} / ${total} 頁` : mode === 'single' ? `第 ${page} / ${total} 頁` : `${score.music?.measures ?? doc?.measures().length ?? 0} 小節`;
+  const pairText = `${Math.min(...pair)}–${Math.max(...pair)}`;
+  const pageText = mode === 'spread' && Math.max(...pair) <= total ? `第 ${pairText} / ${total} 頁` : mode === 'single' ? `第 ${page} / ${total} 頁` : `${score.music?.measures ?? doc?.measures().length ?? 0} 小節`;
   const subRest = [transpose ? `${keyNow}（移調 ${trLabel}）` : score.key && keyLabel(score.key), score.timeSig].filter(Boolean).join(' · ');
   const [jumpOpen, setJumpOpen] = useState(false);
   const jumpToMeasure = (k: number) => {
     const m = doc?.measures()[k - 1];
-    if (m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n, true));
+    if (!m) return;
+    // The strip: that measure's line goes where the line played goes (エルマ goes on following).
+    if (strip && flow.place(idOf(m))) return;
+    void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n, true, false));
   };
 
   // ---- 看懂這首 ----
@@ -1371,7 +1484,7 @@ export function MusicViewer({
   const picked = sel ? theory?.blocks.find((b) => b.id === sel) : undefined;
   const sheetBlock = blockSheet ? theory?.blocks.find((b) => b.id === blockSheet) : undefined;
   const [mapSel, setMapSel] = useState<number | null>(null);
-  const strip =
+  const thStrip =
     !editing && !annotating && analysis && (coach || theoryOn) ? (
       coach ? (
         <Coach coach={coach} onDone={coachDone} onClose={endCoach} onPart={coachPart} compact={mode === 'lines'} />
@@ -1662,10 +1775,10 @@ export function MusicViewer({
 
       <div className="viewer__body">
         <div className="viewer__main">
-        {strip}
+        {thStrip}
         <div
           ref={stageRef}
-          className={`viewer__stage music-stage music-stage--${mode}${annotating ? ' viewer__stage--annotating' : ''}${editing ? ' music-stage--editing' : ''}${bigLine ? ' music-stage--big' : ''}${playing ? ' music-stage--playing' : ''}`}
+          className={`viewer__stage music-stage music-stage--${mode}${strip ? ' music-stage--strip' : ''}${annotating ? ' viewer__stage--annotating' : ''}${editing ? ' music-stage--editing' : ''}${bigLine ? ' music-stage--big' : ''}${playing ? ' music-stage--playing' : ''}`}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
           onTouchEnd={(e) => {
@@ -1683,27 +1796,45 @@ export function MusicViewer({
             const s = press.current;
             if (pager.move(e) || (s && (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10))) cancelLong();
           }}
-          onScroll={mode === 'lines' || mode === 'scroll' ? onScroll : undefined}
+          onScroll={mode === 'lines' || mode === 'scroll' || strip ? onScroll : undefined}
         >
           {status ??
             (mode === 'lines' || mode === 'scroll' ? (
               Array.from({ length: total }, (_, i) => i + 1).map((n) => renderPage(n, mode === 'lines' ? linesW : stage.w, undefined, mode === 'lines' ? 'music-page--line' : 'music-page--scroll'))
+            ) : strip ? (
+              // 跟彈 on one page: every page, one under the other (laid out exactly as when turning them).
+              Array.from({ length: total }, (_, i) => i + 1).map((n) => renderPage(n, Math.min(stage.w, stage.h * 0.9), stage.h, n === page ? 'vt-paper' : undefined))
             ) : (
               <PageTrack
                 pager={pager}
-                render={(n, pos) =>
-                  mode === 'spread' ? (
-                    <>
-                      {renderPage(n, (stage.w - 16) / 2, stage.h, pos === 0 ? 'vt-paper' : undefined)}
-                      {n + 1 <= total ? renderPage(n + 1, (stage.w - 16) / 2, stage.h) : <div style={{ width: (stage.w - 16) / 2 }} />}
-                    </>
-                  ) : (
-                    renderPage(n, Math.min(stage.w, stage.h * 0.9), stage.h, pos === 0 ? 'vt-paper' : undefined)
-                  )
-                }
+                render={(n, pos) => {
+                  if (mode !== 'spread') return renderPage(n, Math.min(stage.w, stage.h * 0.9), stage.h, pos === 0 ? 'vt-paper' : undefined);
+                  const w = (stage.w - 16) / 2;
+                  // While following, the spread on screen may be two pages that do not usually face each other.
+                  const two = pos === 0 && rollNow ? rollNow : [n, n + 1];
+                  return two.map((k, i) =>
+                    k <= total && !(pos !== 0 && rollNow?.includes(k)) ? renderPage(k, w, stage.h, pos === 0 && i === 0 ? 'vt-paper' : undefined) : <div key={`blank${i}`} style={{ width: w }} />,
+                  );
+                }}
               />
             ))}
         </div>
+        {flowKind === 'strip' && <FlowPeekCard peek={flow.peek} stageRef={stageRef} rev={boxRev} lifted={metroOpen} />}
+        {flowKind ? (
+          <FlowBack dir={flow.back} onBack={flow.backToPlayed} lifted={metroOpen && flowKind === 'strip'} />
+        ) : spreadFollow ? (
+          <FlowBack
+            dir={spreadHold !== null && played && !pair.includes(played.page) ? (played.page < Math.min(...pair) ? 'left' : 'right') : null}
+            onBack={() => {
+              const n = playedRef.current?.page;
+              setSpreadHold(null);
+              if (!n) return;
+              autoTurn.current = n;
+              pager.turnTo(n);
+            }}
+            lifted={metroOpen}
+          />
+        ) : null}
         </div>
 
         {mode === 'lines' && !annotating && !editing && (
@@ -1852,7 +1983,7 @@ export function MusicViewer({
           {layout !== 'phone' && (
             <>
               <span className="music-bar__page garamond">
-                <Roll value={left} text={mode === 'spread' && left + 1 <= total ? `${left}–${left + 1}` : String(page)} /> / {total}
+                <Roll value={left} text={mode === 'spread' && Math.max(...pair) <= total ? pairText : String(page)} /> / {total}
               </span>
               <button className={barBtn} aria-label={mode === 'spread' ? '下兩頁' : '下一頁'} onClick={() => go(1)} disabled={left + step > total}>
                 <IconForward size={20} />
