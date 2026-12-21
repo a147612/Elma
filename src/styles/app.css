@@ -39,6 +39,17 @@
   --heat-ink3: #fff6ea;
   --heat-ink4: #fff6ea;
   --scrim: rgba(30, 26, 20, 0.32);
+  /* 曲子地圖: one colour per kind of section (看懂這首) */
+  --k-intro: #d4e2e4;
+  --k-verse: #d6ddec;
+  --k-link: #e6dfd0;
+  --k-chorus: #f0d9a4;
+  --k-bridge: #ecc5b1;
+  --k-interlude: #e8d6df;
+  --k-outro: #cde0cf;
+  --kb-white: #fffdf8;
+  --kb-edge: #cfc6b4;
+  --kb-black: #28262e;
 
   --font-sans: -apple-system, 'SF Pro Text', 'PingFang TC', 'Hiragino Sans', 'Noto Sans TC', 'Noto Sans JP', system-ui,
     sans-serif;
@@ -111,6 +122,13 @@
   --heat-ink3: #141a2a;
   --heat-ink4: #141a2a;
   --scrim: rgba(3, 6, 14, 0.55);
+  --k-intro: #24474c;
+  --k-verse: #2c3d66;
+  --k-link: #2a3149;
+  --k-chorus: #5e4c22;
+  --k-bridge: #603c2c;
+  --k-interlude: #4f3042;
+  --k-outro: #2c4c3a;
   color-scheme: dark;
 }
 
@@ -5367,4 +5385,906 @@ html[data-vt='fade']::view-transition-new(*) {
   .cc__grid {
     transition: none;
   }
+}
+
+
+/* ---- 看懂這首 / 樂理本 ------------------------------------------------------------------ */
+.th-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.th-row--between {
+  justify-content: space-between;
+}
+.th-row--top {
+  align-items: flex-start;
+}
+.th-grow {
+  flex: 1;
+  min-width: 0;
+}
+.th-eyebrow {
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  letter-spacing: 0.04em;
+}
+.th-note {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  line-height: 1.55;
+}
+.th-note--warn {
+  color: var(--warm);
+}
+.th-h {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: var(--fs-h3);
+  line-height: 1.35;
+}
+.th-card {
+  border-radius: var(--r-xl);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.th-card--tight {
+  border-radius: var(--r-l);
+  padding: 14px;
+  gap: 8px;
+}
+
+/* the 看懂 page (phone) */
+.th-look__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px calc(16px + var(--safe-right)) calc(28px + var(--safe-bottom)) calc(16px + var(--safe-left));
+}
+.th-body {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.th-empty {
+  max-width: 640px;
+  margin: 24px auto 0;
+  text-align: center;
+}
+.th-empty h2,
+.th-empty h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-h3);
+}
+.th-empty p {
+  margin: 0;
+  color: var(--sub);
+  font-size: var(--fs-body);
+  line-height: 1.7;
+}
+.th-empty--panel {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.th-lead h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 23px;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.th-lead--panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.th-lead--panel h2 {
+  font-size: 19px;
+}
+.th-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.th-stat {
+  background: var(--bg);
+  border-radius: var(--r-m);
+  padding: 10px 6px 9px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.th-stat b {
+  font-family: var(--font-garamond);
+  font-size: 28px;
+  line-height: 1.05;
+  font-weight: 500;
+}
+.th-stat b small {
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-weight: 400;
+  margin-left: 2px;
+}
+.th-stat span {
+  font-size: 11.5px;
+  color: var(--sub);
+  line-height: 1.35;
+}
+
+/* 曲子地圖 */
+.th-map {
+  display: flex;
+  gap: 3px;
+  height: 40px;
+}
+.th-map button {
+  border: none;
+  padding: 0;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: var(--fs-small);
+  min-width: 0;
+  color: var(--ink);
+  overflow: hidden;
+}
+.th-map button[aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.th-map--mini {
+  height: 22px;
+  flex: 1;
+  min-width: 0;
+}
+.th-map--mini button {
+  font-size: var(--fs-micro);
+  border-radius: 5px;
+}
+.th-k-intro { background: var(--k-intro); }
+.th-k-verse { background: var(--k-verse); }
+.th-k-link { background: var(--k-link); }
+.th-k-chorus { background: var(--k-chorus); }
+.th-k-bridge { background: var(--k-bridge); }
+.th-k-interlude { background: var(--k-interlude); }
+.th-k-outro { background: var(--k-outro); }
+.th-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--fs-caption);
+  color: var(--sub);
+}
+.th-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.th-mapnote {
+  background: var(--bg);
+  border-radius: var(--r-m);
+  padding: 10px 12px;
+  font-size: var(--fs-small);
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 積木 rows */
+.th-blocks {
+  display: flex;
+  flex-direction: column;
+}
+.th-blocks h4 {
+  margin: 10px 0 2px;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--sub);
+}
+.th-blocks__group:first-child h4 {
+  margin-top: 0;
+}
+.th-blk {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 10px 0;
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+}
+.th-blocks > .th-blk:last-child,
+.th-blocks__group:last-child > .th-blk:last-child {
+  border-bottom: none;
+}
+.th-blk__n {
+  grid-row: span 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  background: var(--st-learning-bg);
+  color: var(--st-learning-fg);
+}
+.th-blk--known .th-blk__n {
+  background: var(--st-learned-bg);
+  color: var(--st-learned-fg);
+}
+.th-blk__name {
+  font-weight: 600;
+  font-size: var(--fs-base);
+  min-width: 0;
+}
+.th-blk__name em {
+  font-style: normal;
+  font-family: var(--font-garamond);
+  font-size: var(--fs-lead);
+  margin-left: 4px;
+  font-weight: 500;
+}
+.th-blk__meta {
+  grid-column: 2;
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.th-blk__st {
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sub);
+}
+.th-blk[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-radius: var(--r-s);
+  box-shadow:
+    -8px 0 0 color-mix(in srgb, var(--accent) 8%, transparent),
+    8px 0 0 color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.th-lib .th-blk {
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-decoration: none;
+}
+.th-lib .th-blk__meta {
+  grid-column: 1;
+}
+.th-lib .th-blk__st {
+  grid-column: 2;
+}
+.th-songdots {
+  display: inline-flex;
+  gap: 3px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.th-songdots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sub);
+  display: inline-block;
+}
+.th-bulk {
+  padding-top: 4px;
+}
+.th-bulk .th-note {
+  flex: 1;
+}
+
+/* 建議練法 */
+.th-steps {
+  display: flex;
+  flex-direction: column;
+}
+.th-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.th-step:first-child {
+  padding-top: 0;
+}
+.th-step:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.th-step__c {
+  grid-row: span 3;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid var(--sub);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-base);
+  color: var(--sub);
+  margin-top: 1px;
+}
+.th-step--done .th-step__c {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+.th-step--now .th-step__c {
+  border-color: var(--accent);
+  color: var(--accent);
+  border-width: 2px;
+}
+.th-step b {
+  font-size: var(--fs-base);
+}
+.th-step--done b,
+.th-step--skip b {
+  color: var(--sub);
+  font-weight: 500;
+}
+.th-step p {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--sub);
+  line-height: 1.6;
+}
+.th-step__set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+.th-tag {
+  font-size: var(--fs-caption);
+  background: var(--chip);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+/* the 積木 sheet */
+.th-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.th-sheet__name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 21px;
+  line-height: 1.3;
+}
+.th-sheet__name em {
+  font-style: normal;
+  font-family: var(--font-garamond);
+  font-weight: 500;
+  margin-left: 6px;
+}
+.th-formal {
+  font-size: 12.5px;
+  color: var(--sub);
+  margin-top: 2px;
+}
+.th-qa {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr);
+  gap: 6px 10px;
+  font-size: var(--fs-body);
+  line-height: 1.65;
+  margin: 0;
+}
+.th-qa dt {
+  color: var(--sub);
+  font-size: 12.5px;
+  padding-top: 2px;
+}
+.th-qa dd {
+  margin: 0;
+}
+.th-qa--small {
+  font-size: 13.5px;
+}
+.th-bars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.th-bars button {
+  min-width: 36px;
+  height: 32px;
+  border: none;
+  border-radius: var(--r-s);
+  background: var(--chip);
+  color: var(--ink);
+  font-size: var(--fs-base);
+  padding: 0 6px;
+}
+.th-else {
+  background: var(--chip);
+  border-radius: var(--r-m);
+  padding: 10px 12px;
+  font-size: var(--fs-small);
+  line-height: 1.6;
+}
+.th-mast {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th-mast__seg {
+  flex: none;
+}
+.th-mast__seg button {
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.th-nudge {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line));
+}
+.th-nudge p {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+}
+
+/* keyboard and rhythm */
+.th-viz {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  padding: 12px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th-viz__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.th-viz__seq {
+  font-family: var(--font-garamond);
+  font-size: var(--fs-h2);
+  letter-spacing: 0.02em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  align-items: baseline;
+}
+.th-viz__seq small {
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  color: var(--sub);
+}
+.th-listen {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.th-listen[aria-busy='true'] {
+  opacity: 0.7;
+}
+.th-kb {
+  --kbc: #2e4677;
+  position: relative;
+  height: 84px;
+  border-radius: 0 0 6px 6px;
+  overflow: hidden;
+}
+.th-kb--known {
+  --kbc: #3e6b48;
+}
+.th-kb--warm {
+  --kbc: #a3532f;
+}
+.th-kb__w {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--kb-white);
+  border: 1px solid var(--kb-edge);
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding-bottom: 4px;
+  font-size: 9.5px;
+  color: #6a6459;
+  line-height: 1.15;
+}
+.th-kb__b {
+  position: absolute;
+  top: 0;
+  height: 58%;
+  background: var(--kb-black);
+  border-radius: 0 0 3px 3px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding-bottom: 3px;
+  font-size: 9px;
+  color: #fff;
+  line-height: 1.1;
+}
+.th-kb .is-on {
+  background: color-mix(in srgb, var(--kbc) 22%, var(--kb-white));
+}
+.th-kb .th-kb__b.is-on {
+  background: var(--kbc);
+}
+.th-kb b {
+  font-family: var(--font-garamond);
+  font-size: var(--fs-lead);
+  font-weight: 600;
+  color: var(--kbc);
+  line-height: 1;
+}
+.th-kb .th-kb__b b {
+  color: #fff;
+  font-size: var(--fs-small);
+}
+.th-kb .is-hit {
+  background: #ecc760;
+}
+.th-kb .th-kb__b.is-hit {
+  background: #c9962d;
+}
+.th-rh {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 2px;
+}
+.th-rh i {
+  height: 24px;
+  border-radius: 3px;
+  border: 1px dashed var(--line);
+}
+.th-rh .th-rh__a {
+  background: var(--ok);
+  border: none;
+}
+.th-rh .th-rh__h {
+  background: color-mix(in srgb, var(--ok) 32%, transparent);
+  border: none;
+  margin-left: -2px;
+  border-radius: 0 3px 3px 0;
+}
+.th-rh .is-beat {
+  box-shadow: -2px 0 0 var(--ink);
+}
+.th-rh .is-hit {
+  background: #ecc760;
+}
+.th-rh--n {
+  grid-template-columns: repeat(4, 1fr);
+  font-family: var(--font-garamond);
+  font-size: var(--fs-small);
+  color: var(--sub);
+  margin-top: 2px;
+}
+
+/* on the score */
+.music-page__svg g.elma-chord,
+.music-page__svg g.elma-th-br {
+  opacity: 0;
+  pointer-events: none;
+}
+.th-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+.th-layer [data-th] {
+  cursor: pointer;
+}
+.th-ch {
+  pointer-events: auto;
+}
+.th-ch__pill {
+  fill: var(--accent);
+}
+.th-ch__deg {
+  fill: var(--on-accent);
+  font-weight: 600;
+}
+.th-ch__name {
+  fill: var(--ink);
+  font-weight: 500;
+}
+.th-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+.th-br__line {
+  fill: none;
+  stroke: var(--accent);
+}
+.th-br--known .th-br__line {
+  stroke: var(--ok);
+}
+.th-br__bg,
+.th-box__bg {
+  fill: var(--paper);
+  pointer-events: auto;
+}
+.th-br__label {
+  fill: var(--accent);
+  font-weight: 600;
+  pointer-events: auto;
+}
+.th-br--known .th-br__label {
+  fill: var(--st-learned-fg);
+}
+.th-box__fill {
+  fill: color-mix(in srgb, var(--warm) 9%, transparent);
+}
+.th-box__line {
+  stroke: var(--warm);
+}
+.th-box__label {
+  fill: var(--warm);
+  font-weight: 600;
+  pointer-events: auto;
+}
+.th-box.is-sel .th-box__fill {
+  fill: color-mix(in srgb, var(--warm) 16%, transparent);
+}
+
+/* above the score: the mini map, or the coach while practising a step */
+.viewer__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.viewer__main > .viewer__stage {
+  min-height: 0;
+}
+.th-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 calc(12px + var(--safe-right)) 6px calc(12px + var(--safe-left));
+}
+.th-strip__sel {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+}
+.th-coach {
+  flex: none;
+  margin: 0 calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left));
+  padding: 10px 8px 10px 12px;
+  border-radius: var(--r-m);
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.th-coach b {
+  display: block;
+  font-size: 13.5px;
+}
+.th-coach span {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--sub);
+  line-height: 1.45;
+}
+.th-coach__parts {
+  display: flex !important;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.th-coach__done {
+  flex: none;
+}
+.th-coach__x {
+  width: 36px;
+  height: 36px;
+  color: var(--sub);
+}
+.th-coach--compact {
+  margin-bottom: 4px;
+  padding: 4px 6px 4px 12px;
+}
+.music-viewer--lines .th-coach {
+  margin-right: calc(78px + var(--safe-right));
+}
+
+/* wide: the 看懂 tab of the side panel */
+.th-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.th-panel-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th-panel .th-h {
+  font-size: var(--fs-lead);
+}
+.th-picked {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 日記｜樂理本 */
+.th-book {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.th-book-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.th-book-head .seg {
+  flex: none;
+}
+.th-book-head .seg button {
+  flex: none;
+  padding: 0 16px;
+  white-space: nowrap;
+}
+.th-growth {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.th-growth__row {
+  display: grid;
+  gap: 4px;
+  text-decoration: none;
+  color: inherit;
+}
+.th-growth__top {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-small);
+  gap: 8px;
+}
+.th-growth__bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--chip);
+}
+.th-growth__bar i {
+  display: block;
+}
+.th-growth__bar .g-known {
+  background: var(--ok);
+}
+.th-growth__bar .g-new {
+  background: var(--accent);
+  opacity: 0.85;
+}
+.th-growth__bar--wait {
+  background: none;
+  border: 1px dashed var(--sub);
+}
+.status--wait {
+  border: 1px dashed var(--sub);
+  color: var(--sub);
+}
+.th-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.th-keys2 {
+  display: grid;
+  gap: 10px;
+}
+.th-keys2 .th-viz {
+  padding: 10px;
+}
+.th-concept {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.th-concept h1 {
+  margin: 2px 0 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-h1);
+  line-height: 1.3;
+}
+.th-concept h1 span {
+  font-family: var(--font-garamond);
+  font-weight: 500;
+}
+
+/* home: a new analysis */
+.th-home {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  border-radius: var(--r-xl);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  text-decoration: none;
+  color: var(--ink);
+}
+.th-home h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.35;
+}
+.th-home p {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.th-home__go {
+  color: var(--link);
+  font-size: var(--fs-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }

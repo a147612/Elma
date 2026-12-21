@@ -125,6 +125,12 @@ export type Progress = SyncFields & {
   lyrics?: boolean | null;
   /** 練習: the A–B stretch, auto slow-down and which hand score following listens to. */
   practice?: PracticePrefs | null;
+  /** The 樂理 layer (chords, 積木 brackets) is on for this score. */
+  theory?: boolean | null;
+  /** 看懂這首: which practice steps Luke finished (練好了), for the analysis made at `at`. */
+  steps?: { at: number; done: number[] } | null;
+  /** The analysis (its `at`) Luke has opened, so the home card stops calling it new. */
+  analysisSeen?: number | null;
 };
 
 export type PracticePrefs = {
@@ -235,6 +241,8 @@ export type Session = SyncFields & {
   pages: number[];
   /** What score following heard in this sitting, if it was on. */
   practice?: PracticeLog | null;
+  /** 看懂這首 steps or 積木 marked 練好了 in this sitting, e.g. 「第 1 步 左手兩小節」. */
+  done?: string[] | null;
 };
 
 export type PracticeLog = {
@@ -271,4 +279,146 @@ export type StoredFile = {
 /** Small synced settings, e.g. the GitHub token that starts recognition. */
 export type Config = SyncFields & { value: Record<string, unknown> };
 
-export type RecordKind = 'score' | 'progress' | 'category' | 'session' | 'annotation' | 'config';
+// ---- 看懂這首 and 樂理本 ------------------------------------------------------------
+//
+// Claude analyses a song through the エルマ MCP server (the app has no AI):
+// one `analysis` record per score, and the 積木 (building blocks: chord
+// moves, left-hand patterns, motifs, rhythms) it is made of. Each 積木 is a
+// `concept` in the 樂理本, with a fixed id so the same idea never gets two
+// names across songs. How far Luke is with a concept (`mastery`) is a record
+// of its own that only he sets: importing, analysing or practising never
+// change it.
+
+/** Material of a section in the song map; the same kind is drawn in the same colour. */
+export type SectionKind = 'intro' | 'verse' | 'link' | 'chorus' | 'bridge' | 'interlude' | 'outro';
+
+export type SongSection = {
+  /** As printed (A, B, …) or a name. */
+  label: string;
+  kind: SectionKind;
+  /** First and last measure (1 = the first measure), for 去這一段. */
+  from: number;
+  to: number;
+  /** Measures played (its width in the map); default to − from + 1. */
+  len?: number;
+  /** Where, in words, when not simply 第 from–to 小節 (a repeat: 反覆第 1–7 小節…). */
+  where?: string;
+  /** What it is and how it relates to the others. */
+  text: string;
+};
+
+/** Which hand a 積木 is for; rhythm is for both. */
+export type BlockHand = 'left' | 'right' | 'both' | 'rhythm';
+
+/** One 積木 as it appears in a song. */
+export type SongBlock = {
+  /** Its concept in the 樂理本. */
+  concept: string;
+  hand: BlockHand;
+  /** Measures where it is (1 = the first measure). */
+  bars: number[];
+  /** Shown instead of 「N 小節」, e.g. 幾乎每小節. */
+  count?: string;
+  /** The chords along the way, e.g. F → G → C. */
+  chords?: string;
+  /** Keyboard picture: lowest and highest key (MIDI) and the marked keys with their label (a degree, or ''). */
+  keys?: { lo: number; hi: number; marks: [number, string][] } | null;
+  /** 聽聽看: MIDI note (0 = rest) and its length in beats. */
+  play?: [number, number][] | null;
+  /** Listening tempo (♩ per minute); default the score's. */
+  bpm?: number | null;
+  /** Rhythm 積木: 16 sixteenths, x = struck, - = held, . = rest, as in measure `rhythmBar`. */
+  rhythm?: string | null;
+  rhythmBar?: number | null;
+  /** This song's own words, when they say more than the concept's. */
+  what?: string;
+  how?: string;
+  /** Where else, in words: Butter-Fly 第 45–47 小節：シ♭ → ド → ファ。 */
+  also?: string;
+};
+
+/** One step of 建議練法: what 練這一步 sets up. */
+export type PracticeStep = {
+  title: string;
+  text: string;
+  /** Stretches to loop (A–B); the first one first. None: no loop (蓋譜回想). */
+  parts?: { from: number; to: number }[];
+  hand?: Hands;
+  /** Practice tempo, percent of the score's. */
+  pct?: number | null;
+  /** Speed up 5 % after each round played right. */
+  ramp?: boolean;
+  /** The 積木 it practises: once Luke marked them all 熟了 the step can be skipped. */
+  blocks?: string[];
+  /** Extra tags shown with it, e.g. 不看譜, 隔天再一次. */
+  tags?: string[];
+  /** One line for the coach strip on the score, e.g. 邊彈邊唸「6、3、4、5、1」. */
+  cue?: string;
+};
+
+/** A chord shown by the 樂理 layer: its number (degree) in the key, and its name. */
+export type ChordMark = {
+  bar: number;
+  /** The note it sits over (usually the bass note). */
+  note?: string | null;
+  /** Beat in the bar (1 = first) when there is no note. */
+  beat?: number | null;
+  name: string;
+  /** 1–7, with ♯ / ♭ where borrowed: 6, ♯5, ♭7. */
+  deg: string;
+  /** Printed on the sheet (else エルマ worked it out from the bass and melody); its harm id when printed. */
+  printed?: boolean;
+  harm?: string | null;
+  /** The 積木 (concept id) it belongs to. */
+  block?: string | null;
+};
+
+export type Analysis = SyncFields & {
+  /** When Claude wrote it. */
+  at: number;
+  /** The playable score it was read from, to tell when the music changed a lot since. */
+  basis: { file: string; original: string; fixes: number; measures: number };
+  /** Key as words, e.g. C 大調. */
+  key?: string;
+  /** The sentence that makes the song small: 67 小節，其實只有 5 種段落. */
+  headline: string;
+  /** Two facts under it (the third, how many 積木 Luke has practised, the app counts). */
+  stats: { value: string; unit?: string; label: string }[];
+  /** One line under the facts: key, where the chords come from. */
+  note?: string;
+  /** In play order. */
+  sections: SongSection[];
+  blocks: SongBlock[];
+  steps: PracticeStep[];
+  chords: ChordMark[];
+};
+
+export type ConceptGroup = 'harmony' | 'left' | 'melody' | 'rhythm';
+
+/** A 積木 in the 樂理本, the same in every song. Its id never changes. */
+export type Concept = SyncFields & {
+  name: string;
+  /** Short sign: 4→5→1. */
+  sig?: string;
+  /** The textbook name: IV–V–I（下屬→屬→主…）. */
+  formal?: string;
+  group: ConceptGroup;
+  what: string;
+  how: string;
+  /** Something to try next, e.g. 下一步可以試試 G 大調. */
+  tryKey?: string;
+  createdAt: number;
+};
+
+/** 還沒練 / 練過 / 熟了: set only by Luke. */
+export type MasteryStatus = 'new' | 'practised' | 'known';
+
+/** Luke's own status for one concept (same id). */
+export type Mastery = SyncFields & {
+  status: MasteryStatus;
+  at: number;
+  /** When he said 先不要 to 「要標成熟了嗎？」, so エルマ does not ask again for the same days. */
+  nudgeOff?: number | null;
+};
+
+export type RecordKind = 'score' | 'progress' | 'category' | 'session' | 'annotation' | 'config' | 'analysis' | 'concept' | 'mastery';

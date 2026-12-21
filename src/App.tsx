@@ -6,6 +6,7 @@ import { ImportProvider } from './components/ImportSheet';
 import { SongMenuHost } from './components/SongMenu';
 import { ToastHost } from './components/Toast';
 import { Home } from './pages/Home';
+import { Concept } from './pages/Concept';
 import { Journal } from './pages/Journal';
 import { Library } from './pages/Library';
 import { Metronome } from './pages/Metronome';
@@ -36,6 +37,7 @@ export function App() {
                   <Route path="/library" element={<Library />} />
                   <Route path="/search" element={<Search />} />
                   <Route path="/journal" element={<Journal />} />
+                  <Route path="/book/:id" element={<Concept />} />
                   <Route path="/metronome" element={<Metronome />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="*" element={<Home />} />

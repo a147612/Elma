@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
-import type { Category, Progress, Score, Session } from '../lib/types';
+import type { Analysis, Category, Concept, Mastery, Progress, Score, Session } from '../lib/types';
 
 export function useScores(): Score[] | undefined {
   return useLiveQuery(() => db.scores.filter((s) => !s.deleted).toArray(), []);
@@ -42,4 +42,32 @@ export function useSessions(since: number): Session[] | undefined {
         .toArray(),
     [since],
   );
+}
+
+// ---- 看懂這首 and 樂理本 ----
+
+export function useAnalysis(scoreId: string | undefined): Analysis | null | undefined {
+  return useLiveQuery(async () => {
+    if (!scoreId) return null;
+    const a = await db.analyses.get(scoreId);
+    return a && !a.deleted ? a : null;
+  }, [scoreId]);
+}
+
+export function useAnalyses(): Analysis[] | undefined {
+  return useLiveQuery(() => db.analyses.filter((a) => !a.deleted).toArray(), []);
+}
+
+export function useConcepts(): Map<string, Concept> | undefined {
+  return useLiveQuery(async () => {
+    const all = await db.concepts.filter((c) => !c.deleted).toArray();
+    return new Map(all.map((c) => [c.id, c]));
+  }, []);
+}
+
+export function useMastery(): Map<string, Mastery> | undefined {
+  return useLiveQuery(async () => {
+    const all = await db.mastery.filter((m) => !m.deleted).toArray();
+    return new Map(all.map((m) => [m.id, m]));
+  }, []);
 }

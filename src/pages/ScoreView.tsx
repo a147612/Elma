@@ -25,7 +25,9 @@ import { prefetch, SheetPage, type PageSource } from '../components/viewer/pages
 import { Sheet } from '../components/Sheet';
 import { toast } from '../components/Toast';
 import { VersionsSection } from '../components/VersionsSection';
-import { MusicViewer, type ViewPlace } from '../components/music/MusicViewer';
+import { MusicViewer, type ShowReq, type ViewPlace } from '../components/music/MusicViewer';
+import { SongLook } from '../components/theory/SongLook';
+import type { CoachReq } from '../lib/theory';
 import { OmrSheet, PlayableChip } from '../components/music/Omr';
 import { useCategories, useScore } from '../hooks/useLibrary';
 import { useLayout } from '../hooks/useLayout';
@@ -35,7 +37,7 @@ import { useMetronome } from '../lib/metronome/engine';
 import { keyLabel } from '../lib/music';
 import { closePdf, openPdf, type PDFDocumentProxy } from '../lib/pdf';
 import { addSession, markOpened, updateProgress, updateScore } from '../lib/repo';
-import { collectPractice, onFlushRequest } from '../lib/practice/log';
+import { collectDone, collectPractice, onFlushRequest } from '../lib/practice/log';
 import { scoreMeta } from '../lib/scoreText';
 import { setSettings, useSettings } from '../lib/settings';
 import { getBlob } from '../lib/sync/sync';
@@ -61,6 +63,38 @@ export function ScoreView() {
   // Where each view was while this score stays open, so switching 樂譜｜原譜 to compare comes
   // back to the same place. Forgotten on leaving: a score always opens at its start.
   const place = useMemo<ViewPlace>(() => ({}), [id]);
+  const { layout } = useLayout();
+
+  // 看懂 (a view of its own on a phone, the side panel's tab on a wide screen); `?look=1` opens it.
+  const [params, setParams] = useSearchParams();
+  const [look, setLook] = useState(() => params.get('look') === '1');
+  useEffect(() => {
+    if (!params.get('look')) return;
+    const next = new URLSearchParams(params);
+    next.delete('look');
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Switching to 原譜 (on a wide screen, where 看懂 is a tab) leaves 看懂.
+  const lastView = useRef(progress?.view);
+  useEffect(() => {
+    if (progress?.view !== lastView.current && progress?.view === 'original') setLook(false);
+    lastView.current = progress?.view;
+  }, [progress?.view]);
+  // 練這一步 lives here, around the views: it carries on when switching to 看懂 and back.
+  const [coach, setCoachState] = useState<CoachReq | null>(null);
+  const coachRef = useRef(coach);
+  coachRef.current = coach;
+  const setCoach = useCallback((c: CoachReq | null) => setCoachState(c ? { ...c, snap: c.snap ?? coachRef.current?.snap } : null), []);
+  const [show, setShow] = useState<ShowReq | null>(null);
+  // Leaving the score in the middle of a step: put its settings back.
+  useEffect(
+    () => () => {
+      const snap = coachRef.current?.snap;
+      if (id && snap) void updateProgress(id, { hands: snap.hands, speed: snap.speed, practice: snap.practice });
+    },
+    [id],
+  );
 
   if (score === undefined || progress === undefined) return <div className="viewer" />;
   if (score === null)
@@ -77,7 +111,27 @@ export function ScoreView() {
     );
   // A playable score opens as notation unless the person chose the original pages.
   const hasPages = score.files.length > 0;
-  if (score.music && (progress?.view !== 'original' || !hasPages))
+  if (score.music && look && layout !== 'wide')
+    return (
+      <SongLook
+        key={score.id}
+        score={score}
+        progress={progress}
+        pages={hasPages}
+        onLook={setLook}
+        onCoach={(c) => {
+          setCoach(c);
+          setLook(false);
+          if (progress?.view === 'original') void updateProgress(score.id, { view: 'music' });
+        }}
+        onShow={(bar, concept) => {
+          setShow({ key: Date.now(), bar, concept });
+          setLook(false);
+          if (progress?.view === 'original') void updateProgress(score.id, { view: 'music' });
+        }}
+      />
+    );
+  if (score.music && (look || progress?.view !== 'original' || !hasPages))
     return (
       <MusicViewer
         key={score.id}
@@ -85,9 +139,14 @@ export function ScoreView() {
         progress={progress ?? undefined}
         place={place}
         onOriginal={hasPages ? () => void updateProgress(score.id, { view: 'original' }) : undefined}
+        look={look}
+        onLook={setLook}
+        coach={coach}
+        onCoach={setCoach}
+        show={show}
       />
     );
-  return <Viewer key={score.id} score={score} place={place} />;
+  return <Viewer key={score.id} score={score} place={place} onLook={score.music && layout !== 'wide' ? setLook : undefined} />;
 }
 
 function useSource(score: Score) {
@@ -150,8 +209,9 @@ export function useSessionTracker(scoreId: string, page: number) {
       if (visibleSince.current) total.current += (Date.now() - visibleSince.current) / 1000;
       visibleSince.current = now && document.visibilityState === 'visible' ? Date.now() : null;
       const practice = collectPractice(scoreId);
-      if (total.current >= 30 || practice) {
-        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b), practice);
+      const done = collectDone(scoreId);
+      if (total.current >= 30 || practice || done.length) {
+        void addSession(scoreId, startedAt.current, Math.round(total.current), [...pages.current].sort((a, b) => a - b), practice, done);
         total.current = 0;
         pages.current = new Set();
         startedAt.current = Date.now();
@@ -174,7 +234,7 @@ export function useSessionTracker(scoreId: string, page: number) {
   }, [scoreId]);
 }
 
-function Viewer({ score, place }: { score: Score; place: ViewPlace }) {
+function Viewer({ score, place, onLook }: { score: Score; place: ViewPlace; onLook?: (on: boolean) => void }) {
   const navigate = useNavigate();
   const { layout, landscape, w: winW } = useLayout();
   const settings = useSettings();
@@ -419,7 +479,7 @@ function Viewer({ score, place }: { score: Score; place: ViewPlace }) {
       pages={annPages}
       palette={palette}
       editing={annotating}
-      before={!annotating && <PlayableChip score={score} onOpen={() => setOmrOpen(true)} />}
+      before={!annotating && <PlayableChip score={score} onOpen={() => setOmrOpen(true)} onLook={onLook} />}
     />
   );
 

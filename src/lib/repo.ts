@@ -1,6 +1,6 @@
 import { diffItems } from './annot/model';
 import { db, getMeta, setMeta } from './db';
-import type { AnnotItem, AnnotLayer, Category, CoverCrop, FileRef, FileRole, PageAnnotations, PracticeLog, PracticePrefs, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
+import type { AnnotItem, AnnotLayer, Category, CoverCrop, FileRef, FileRole, Mastery, MasteryStatus, PageAnnotations, PracticeLog, PracticePrefs, Progress, Score, ScoreMetro, Session, StoredFile } from './types';
 
 export function newId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -116,11 +116,13 @@ export async function deleteScore(id: string): Promise<void> {
   const s = await db.scores.get(id);
   if (!s) return;
   const fileIds = [...s.files.map((f) => f.id), ...(s.thumbId ? [s.thumbId] : []), ...(s.music ? [s.music.file.id, s.music.original.id] : [])];
-  await db.transaction('rw', [db.scores, db.files, db.progress, db.meta, db.annotations], async () => {
+  await db.transaction('rw', [db.scores, db.files, db.progress, db.meta, db.annotations, db.analyses], async () => {
     await db.scores.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
     await db.files.bulkDelete(fileIds);
     const p = await db.progress.get(id);
     if (p) await db.progress.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
+    const an = await db.analyses.get(id);
+    if (an) await db.analyses.update(id, { deleted: 1, updatedAt: stamp(), dirty: 1 });
     const pages = await db.annotations.where('scoreId').equals(id).toArray();
     for (const a of pages) await db.annotations.update(a.id, { deleted: 1, items: [], updatedAt: stamp(), dirty: 1 });
     await queueRemoteDelete(fileIds);
@@ -144,19 +146,23 @@ export async function markOpened(scoreId: string): Promise<Progress> {
 /** Change per-score reading state, keeping everything else in the record. */
 export async function updateProgress(
   scoreId: string,
-  patch: Partial<Pick<Progress, 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'practice'>>,
+  patch: Partial<Pick<Progress, 'hiddenLayers' | 'metro' | 'view' | 'transpose' | 'speed' | 'hands' | 'lyrics' | 'practice' | 'theory' | 'steps' | 'analysisSeen'>>,
 ): Promise<void> {
-  const cur = await db.progress.get(scoreId);
-  const now = stamp();
-  await db.progress.put({
-    ...cur,
-    id: scoreId,
-    lastOpenedAt: cur?.lastOpenedAt ?? now,
-    openCount: cur?.openCount ?? 1,
-    ...patch,
-    updatedAt: now,
-    dirty: 1,
-    deleted: 0,
+  // Read and write in one go: changes made close together (練好了 marks the step and
+  // puts the practice settings back) must not undo each other.
+  await db.transaction('rw', db.progress, async () => {
+    const cur = await db.progress.get(scoreId);
+    const now = stamp();
+    await db.progress.put({
+      ...cur,
+      id: scoreId,
+      lastOpenedAt: cur?.lastOpenedAt ?? now,
+      openCount: cur?.openCount ?? 1,
+      ...patch,
+      updatedAt: now,
+      dirty: 1,
+      deleted: 0,
+    });
   });
   changed();
 }
@@ -171,8 +177,10 @@ export async function setScoreMetro(scoreId: string, metro: ScoreMetro): Promise
 
 /** Change 練習 choices for a score, keeping the others. */
 export async function updatePractice(scoreId: string, patch: Partial<PracticePrefs>): Promise<void> {
-  const cur = await db.progress.get(scoreId);
-  await updateProgress(scoreId, { practice: { ...cur?.practice, ...patch } });
+  await db.transaction('rw', db.progress, async () => {
+    const cur = await db.progress.get(scoreId);
+    await updateProgress(scoreId, { practice: { ...cur?.practice, ...patch } });
+  });
 }
 
 // ---- annotations -------------------------------------------------------------------
@@ -320,7 +328,7 @@ export async function reorderCategories(ids: string[]): Promise<void> {
 
 // ---- sessions ----------------------------------------------------------------
 
-export async function addSession(scoreId: string, startedAt: number, durationSec: number, pages: number[], practice?: PracticeLog | null) {
+export async function addSession(scoreId: string, startedAt: number, durationSec: number, pages: number[], practice?: PracticeLog | null, done?: string[] | null) {
   const now = stamp();
   const s: Session = {
     id: newId(),
@@ -329,12 +337,46 @@ export async function addSession(scoreId: string, startedAt: number, durationSec
     durationSec,
     pages,
     ...(practice ? { practice } : {}),
+    ...(done?.length ? { done } : {}),
     updatedAt: now,
     deleted: 0,
     dirty: 1,
   };
   await db.sessions.put(s);
   changed();
+}
+
+// ---- 看懂這首 and 樂理本 ------------------------------------------------------------------
+
+/** 還沒練 / 練過 / 熟了, for one or more 積木. Only ever called from Luke's own taps. */
+export async function setMastery(ids: string[], status: MasteryStatus): Promise<void> {
+  await db.transaction('rw', db.mastery, async () => {
+    for (const id of ids) {
+      const cur = await db.mastery.get(id);
+      const now = stamp();
+      const next: Mastery = { ...cur, id, status, at: now, updatedAt: now, deleted: 0, dirty: 1 };
+      await db.mastery.put(next);
+    }
+  });
+  changed();
+}
+
+/** 先不要: do not ask about 熟了 again for the days played so far. */
+export async function snoozeNudge(id: string): Promise<void> {
+  const cur = await db.mastery.get(id);
+  const now = stamp();
+  await db.mastery.put({ status: 'new', at: 0, ...cur, id, nudgeOff: now, updatedAt: now, deleted: 0, dirty: 1 });
+  changed();
+}
+
+/** A step of 建議練法 marked 練好了 (or taken back). Steps belong to the analysis made at `at`. */
+export async function markStep(scoreId: string, at: number, index: number, done = true): Promise<void> {
+  await db.transaction('rw', db.progress, async () => {
+    const cur = await db.progress.get(scoreId);
+    const was = cur?.steps?.at === at ? cur.steps.done : [];
+    const list = done ? [...new Set([...was, index])].sort((a, b) => a - b) : was.filter((i) => i !== index);
+    await updateProgress(scoreId, { steps: { at, done: list } });
+  });
 }
 
 // ---- config ------------------------------------------------------------------------

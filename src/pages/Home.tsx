@@ -5,11 +5,13 @@ import { ScoreThumb } from '../components/ScoreThumb';
 import { openSongMenu, useHold } from '../components/SongMenu';
 import { IconPlus } from '../components/Icons';
 import { useImport } from '../components/ImportSheet';
-import { useProgressMap, useScores, useSessions } from '../hooks/useLibrary';
+import { useAnalyses, useMastery, useProgressMap, useScores, useSessions } from '../hooks/useLibrary';
+import { IconChev } from '../components/theory/Parts';
+import { conceptsOf, markedCount } from '../lib/theory';
 import { useLayout } from '../hooks/useLayout';
 import { dayAndTime, dayKey, homeDate, minutes, relative, zhWeekday } from '../lib/format';
 import { keyLabel } from '../lib/music';
-import type { Score, Session } from '../lib/types';
+import type { Analysis, Mastery, Progress, Score, Session } from '../lib/types';
 import { openScore } from '../lib/openScore';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -141,6 +143,8 @@ export function Home() {
             </section>
           )}
 
+          <AnalysisCard scores={scores} progress={progress} />
+
           {/* The card above is the latest one: the list starts from the one before it. */}
           {recent.length > 1 && (
             <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -225,6 +229,44 @@ function JournalCard({ sessions, scores, since }: { sessions: Session[]; scores:
             ? `這週一共 ${minutes(weekSec)}，今天還沒打開琴譜。`
             : '打開琴譜練習，這裡就會慢慢寫滿。'}
       </p>
+    </Link>
+  );
+}
+
+const FORTNIGHT = 14 * 24 * 60 * 60 * 1000;
+
+/** A song エルマ has just analysed, until it is opened in 看懂. */
+function AnalysisCard({ scores, progress }: { scores: Score[]; progress: Map<string, Progress> }) {
+  const analyses = useAnalyses();
+  const mastery = useMastery();
+  const pick = useMemo(() => {
+    if (!analyses) return null;
+    const byId = new Map(scores.map((s) => [s.id, s]));
+    const fresh = analyses
+      .filter((a) => byId.has(a.id) && a.at > Date.now() - FORTNIGHT && progress.get(a.id)?.analysisSeen !== a.at)
+      .sort((x, y) => y.at - x.at);
+    return fresh[0] ? { a: fresh[0], score: byId.get(fresh[0].id)! } : null;
+  }, [analyses, scores, progress]);
+  if (!pick || !mastery) return null;
+  return <AnalysisCardBody a={pick.a} score={pick.score} mastery={mastery} />;
+}
+
+function AnalysisCardBody({ a, score, mastery }: { a: Analysis; score: Score; mastery: Map<string, Mastery> }) {
+  const total = conceptsOf(a).length;
+  const marked = markedCount(a, mastery);
+  return (
+    <Link to={`/score/${score.id}?look=1`} className="card th-home">
+      <span className="th-row th-row--between">
+        <span className="th-eyebrow">エルマ 看完這首了</span>
+        <span className="status status--learning">新的分析</span>
+      </span>
+      <h3>看懂「{score.title}」</h3>
+      <p>
+        {a.headline.replace(/[。．.！!]$/, '')}。{total} 塊積木裡，{marked} 塊是你標過練過的。
+      </p>
+      <span className="th-home__go">
+        看懂這首 <IconChev size={15} />
+      </span>
     </Link>
   );
 }

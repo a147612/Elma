@@ -31,6 +31,8 @@ export type MeasureBox = {
   notes?: Record<string, NotePos>;
   /** Text and signs around the staves (chord names, tempo, lyrics, note names, pedal…) that fingering should not cover. */
   busy?: Rect[];
+  /** Room Verovio left for the 樂理 layer (theoryView.ts), by id: chord symbols and 積木 brackets. */
+  th?: Record<string, Rect>;
 };
 
 export type Rect = { x1: number; y1: number; x2: number; y2: number };
@@ -315,6 +317,11 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
       // Music-font glyphs report boxes far taller than they look: skip those.
       if (r && r.height < sp * 4) busy.push({ x1: r.x * k, y1: r.y * k, x2: (r.x + r.width) * k, y2: (r.y + r.height) * k });
     });
+    const th: Record<string, Rect> = {};
+    m.querySelectorAll('g.elma-chord, g.elma-th-br').forEach((el) => {
+      const r = bboxOf(el);
+      if (r && el.id) th[el.id] = { x1: r.x * k, y1: r.y * k, x2: (r.x + r.width) * k, y2: (r.y + r.height) * k };
+    });
     staves.forEach((st, si) => {
       const ls = lines(st);
       const t = ls.length ? Math.min(...ls.map((l) => l.y)) : top;
@@ -325,7 +332,7 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
         if (n.id && p) notes[n.id] = { x: (p.x + sp * 0.59) * k, y: p.y * k, staff: si };
       });
     });
-    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, ox, oy, staves: staffBounds, notes, busy });
+    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, ox, oy, staves: staffBounds, notes, busy, ...(Object.keys(th).length ? { th } : {}) });
   });
   return { boxes, aspect };
 }

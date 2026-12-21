@@ -1,6 +1,7 @@
 import { noteName } from '../annot/model';
 import type { NoteNames } from '../settings';
 import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, parseKeySig, stepIndex } from './mei';
+import { addTheory, type TheoryMarks } from './theoryView';
 import { withExpansion } from './unfold';
 
 // What Verovio engraves is a copy of the stored score, adjusted for the view:
@@ -14,6 +15,8 @@ export type ViewOptions = {
   lyrics: boolean;
   /** Printing: our own title block and page numbers instead of the recognised header. */
   head?: PrintHead | null;
+  /** The 樂理 layer: room for chord numbers above and 積木 brackets below (theoryView.ts). */
+  theory?: TheoryMarks | null;
 };
 
 /** What goes above the music on the first printed page. */
@@ -41,6 +44,7 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   // A lone "Piano" label only takes room from the first line.
   const labels = doc.all('label').filter((l) => closest(l, 'scoreDef'));
   if (labels.length <= 1) for (const l of [...labels, ...doc.all('labelAbbr')]) l.parentNode?.removeChild(l);
+  if (o.theory) addTheory(doc, o.theory);
   // Play order from the repeat and jump marks as they are now (edits too).
   withExpansion(doc);
   if (o.head) setPrintHead(doc, o.head);

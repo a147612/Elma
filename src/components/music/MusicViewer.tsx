@@ -66,12 +66,26 @@ import { Roll } from '../Roll';
 import { usePopMotion } from '../usePopMotion';
 import { closeScore } from '../../lib/openScore';
 import { reduced } from '../../lib/motion';
+import { useSongTheory } from '../../hooks/useTheory';
+import { circled, fifthsAfter, rangeText } from '../../lib/music/theory';
+import { theoryMarks } from '../../lib/music/theoryView';
+import { blockCoach, stepCoach, type CoachReq } from '../../lib/theory';
+import { markStep } from '../../lib/repo';
+import { noteDone } from '../../lib/practice/log';
+import { TheoryLayer } from '../theory/TheoryLayer';
+import { AnalysisView } from '../theory/AnalysisView';
+import { BlockSheet } from '../theory/BlockSheet';
+import { Coach } from '../theory/Coach';
+import { SectionMap } from '../theory/Parts';
 
 const NO_ITEMS: AnnotItem[] = [];
 const NO_PAGES = new Map<number, AnnotItem[]>();
 
 type Mode = 'single' | 'spread' | 'lines' | 'scroll';
-type PanelTab = 'info' | 'annot' | 'edit' | 'practice';
+type PanelTab = 'info' | 'annot' | 'edit' | 'practice' | 'look';
+
+/** 在譜上看 from 看懂: go to a measure, with a 積木 picked (or none). */
+export type ShowReq = { key: number; bar: number; concept: string | null };
 
 const NO_PREFS: PracticePrefs = {};
 /** A rect just behind a measure's notes, sized to the measure. */
@@ -188,11 +202,23 @@ export function MusicViewer({
   progress,
   place,
   onOriginal,
+  look,
+  onLook,
+  coach = null,
+  onCoach,
+  show,
 }: {
   score: Score;
   progress: Progress | undefined;
   place?: ViewPlace;
   onOriginal?: () => void;
+  /** 看懂 is open (wide: the side panel's tab). */
+  look?: boolean;
+  onLook?: (on: boolean) => void;
+  /** A practice step set up on the score (練這一步), kept by the page around the views. */
+  coach?: CoachReq | null;
+  onCoach?: (c: CoachReq | null) => void;
+  show?: ShowReq | null;
 }) {
   const navigate = useNavigate();
   const { layout, landscape, w: winW } = useLayout();
@@ -208,7 +234,7 @@ export function MusicViewer({
 
   const [chrome, setChrome] = useState(true);
   const [panel, setPanel] = useState(layout === 'wide');
-  const [tab, setTab] = useState<PanelTab>('info');
+  const [tab, setTab] = useState<PanelTab>(look && layout === 'wide' ? 'look' : 'info');
   const [annotating, setAnnotating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -358,6 +384,17 @@ export function MusicViewer({
   // of a two-page spread) gets smaller notes, so a line still holds a few measures.
   const staffPx = mode === 'lines' ? (bigLine ? 10.5 : 7) : musicLayout ? Math.round(Math.min(9.4, Math.max(6.4, 5.2 + musicLayout.w / 260)) * 10) / 10 : 6.6;
 
+  // ---- 看懂這首: the 樂理 layer ----
+  const theory = useSongTheory(score);
+  const analysis = theory?.analysis ?? null;
+  /** The 積木 picked (marked on the score, the others step back). */
+  const [sel, setSel] = useState<string | null>(null);
+  const [blockSheet, setBlockSheet] = useState<string | null>(null);
+  const lookTab = showPanel && tab === 'look';
+  const theoryOn = !!analysis && !editing && !annotating && (!!progress?.theory || !!coach || !!sel);
+  const marks = useMemo(() => (theoryOn && analysis ? theoryMarks(analysis) : null), [theoryOn, analysis]);
+  const flats = fifthsAfter(score.key?.fifths ?? 0, transpose) < 0;
+
   const eng = useEngraving({
     scoreId: score.id,
     doc,
@@ -369,6 +406,7 @@ export function MusicViewer({
     hands,
     layout: musicLayout,
     staffPx,
+    theory: marks,
   });
   const total = Math.max(1, eng.pages);
 
@@ -704,6 +742,13 @@ export function MusicViewer({
     } else setPracticeOpen(true);
   };
 
+  const openLook = () => {
+    if (editing) stopEditing();
+    setAnnotating(false);
+    setPanel(true);
+    setTab('look');
+  };
+
   const setLoop = (a: number | null, b: number | null) => {
     void updatePractice(score.id, { a, b });
     if (a !== null) jumpToMeasure(a);
@@ -937,6 +982,9 @@ export function MusicViewer({
   const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
     <>
       {loop && !editing && <LoopLayer boxes={boxes.current.get(n)} from={loop.from} to={loop.to} numberOf={numberOf} w={sz.w} h={sz.h} aspect={sz.aspect} />}
+      {theoryOn && theory && analysis && (
+        <TheoryLayer boxes={boxes.current.get(n)} analysis={analysis} blocks={theory.blocks} numberOf={numberOf} semis={transpose} flats={flats} sel={sel} rightHand={mode !== 'lines'} w={sz.w} h={sz.h} aspect={sz.aspect} />
+      )}
       {cueBase && <CueLayer boxes={boxes.current.get(n)} id={cueBase} w={sz.w} h={sz.h} aspect={sz.aspect} />}
       {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
       {annotOverlay(n, sz)}
@@ -983,10 +1031,13 @@ export function MusicViewer({
     return bestD < 1000 + 14 ? best : null;
   };
   const press = useRef<{ x: number; y: number; t: number; target: Element | null } | null>(null);
+  // A finger's tap also sends mouse events after it: one that opened a sheet must not let them land on its backdrop.
+  const swallowMouse = useRef(false);
   const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     press.current = { x: e.clientX, y: e.clientY, t: Date.now(), target: e.target as Element };
+    swallowMouse.current = false;
     pager.down(e);
     if (!editing && !annotating) {
       // Hold a measure: a bubble to play or follow from there (the flag moves there too).
@@ -1062,6 +1113,12 @@ export function MusicViewer({
     }
     if (annotating && penRecentlyActive()) return;
     if (annotating || !tap) return;
+    const th = s.target?.closest?.('[data-th]');
+    if (th) {
+      if (e.pointerType !== 'mouse') swallowMouse.current = true;
+      openBlock(th.getAttribute('data-th')!);
+      return;
+    }
     const sg = s.target?.closest?.('[data-sugg]');
     if (sg) {
       setSugg({ id: sg.getAttribute('data-sugg')!, x: e.clientX, y: e.clientY });
@@ -1190,6 +1247,143 @@ export function MusicViewer({
     if (m) void eng.pageOfMeasure(idOf(m)).then((n) => n > 0 && reveal(n, true));
   };
 
+  // ---- 看懂這首 ----
+  /** Go to a measure once the pages are laid out (with the 樂理 layer, if `th`, which takes room). */
+  const [pendingJump, setPendingJump] = useState<{ bar: number; th: boolean } | null>(null);
+  useEffect(() => {
+    if (!pendingJump || !doc || eng.status !== 'ready') return;
+    if (pendingJump.th && !eng.layoutKey.includes('|th:')) return;
+    jumpToMeasure(pendingJump.bar);
+    setPendingJump(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingJump, doc, eng.status, eng.layoutKey]);
+  const barOnScreen = (bars: number[]) => bars.some((k) => {
+    const m = doc?.measures()[k - 1];
+    return !!m && onScreen(idOf(m));
+  });
+  /** A 積木 tapped on the score: its sheet on a phone, picked in the 看懂 tab on a wide screen. */
+  const openBlock = (id: string) => {
+    if (showPanel) {
+      setTab('look');
+      setSel(id);
+    } else setBlockSheet(id);
+  };
+  const pickBlock = (id: string) => {
+    if (sel === id) return setSel(null);
+    setSel(id);
+    const b = theory?.blocks.find((x) => x.id === id);
+    const bars = b ? [...b.block.bars].sort((x, y) => x - y) : [];
+    if (bars.length && !barOnScreen(bars)) setPendingJump({ bar: bars[0], th: true });
+  };
+  const toggleTheory = () => {
+    if (theoryOn) {
+      setSel(null);
+      void updateProgress(score.id, { theory: false });
+    } else void updateProgress(score.id, { theory: true });
+  };
+  // On a wide screen 看懂 is the side panel's tab: opening it shows the layer (and answers the home card).
+  useEffect(() => {
+    if (layout !== 'wide') return;
+    if (!lookTab) {
+      setSel(null);
+      if (look) onLook?.(false);
+      return;
+    }
+    if (!look) onLook?.(true);
+    if (analysis && !progress?.theory) void updateProgress(score.id, { theory: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookTab, !!analysis]);
+  useEffect(() => {
+    if (lookTab && analysis && progress?.analysisSeen !== analysis.at) void updateProgress(score.id, { analysisSeen: analysis.at });
+  }, [lookTab, analysis, progress?.analysisSeen, score.id]);
+
+  // 在譜上看 / 去這一段 from the 看懂 page.
+  const shownReq = useRef(0);
+  useEffect(() => {
+    if (!show || shownReq.current === show.key) return;
+    shownReq.current = show.key;
+    if (show.concept) setSel(show.concept);
+    setPendingJump({ bar: show.bar, th: !!show.concept || theoryOn });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show]);
+
+  // 練這一步: A–B, the hand and a slower tempo set up on the score; put back when it ends.
+  useEffect(() => {
+    if (!coach || coach.applied || !doc) return;
+    coach.applied = true;
+    if (!coach.snap) coach.snap = { practice: { ...prefs }, hands, speed };
+    const p = coach.parts[coach.part];
+    player.setPct(coach.pct / 100);
+    void updateProgress(score.id, {
+      hands: coach.hand,
+      speed: coach.pct,
+      practice: { ...prefs, a: p?.from ?? null, b: p?.to ?? null, slow: coach.pct < 100, pct: coach.pct, listen: coach.hand },
+    });
+    if (coach.kind === 'block' && coach.concept) setSel(coach.concept);
+    if (p) setPendingJump({ bar: p.from, th: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coach, doc]);
+  const startCoach = (req: CoachReq) => onCoach?.({ ...req, snap: coach?.snap });
+  const endCoach = () => {
+    const c = coach;
+    if (!c) return;
+    onCoach?.(null);
+    setSel(null);
+    if (c.snap) {
+      player.setPct(c.snap.speed / 100);
+      void updateProgress(score.id, { hands: c.snap.hands, speed: c.snap.speed, practice: c.snap.practice });
+    }
+  };
+  const coachDone = () => {
+    const c = coach;
+    if (!c) return;
+    if (c.kind === 'step' && c.step != null) void markStep(score.id, c.at, c.step);
+    noteDone(score.id, `${c.kind === 'step' ? '練好' : '練了'}${c.title.replace(' · ', '：')}`);
+    if (following) follow.stop();
+    requestFlush(score.id);
+    toast(c.kind === 'step' && c.step != null ? `第 ${c.step + 1} 步完成，記到今天的日記了` : '記到今天的日記了');
+    endCoach();
+  };
+  const coachPart = (i: number) => {
+    const c = coach;
+    const p = c?.parts[i];
+    if (!c || !p) return;
+    onCoach?.({ ...c, part: i, applied: true });
+    void updatePractice(score.id, { a: p.from, b: p.to });
+    jumpToMeasure(p.from);
+  };
+  const picked = sel ? theory?.blocks.find((b) => b.id === sel) : undefined;
+  const sheetBlock = blockSheet ? theory?.blocks.find((b) => b.id === blockSheet) : undefined;
+  const [mapSel, setMapSel] = useState<number | null>(null);
+  const strip =
+    !editing && !annotating && analysis && (coach || theoryOn) ? (
+      coach ? (
+        <Coach coach={coach} onDone={coachDone} onClose={endCoach} onPart={coachPart} compact={mode === 'lines'} />
+      ) : mode !== 'lines' && (analysis.sections.length > 0 || picked) ? (
+        <div className="th-strip">
+          {picked && (
+            <button className="chip chip--small th-strip__sel" onClick={() => setSel(null)} aria-label={`取消只看「${picked.name}」`}>
+              {circled(picked.n)} {picked.name}
+              <IconClose size={14} />
+            </button>
+          )}
+          {analysis.sections.length > 0 && (
+            <SectionMap
+              mini
+              sections={analysis.sections}
+              sel={mapSel}
+              onPick={(i) => {
+                const sec = analysis.sections[i];
+                setMapSel(i);
+                jumpToMeasure(sec.from);
+                toast(`${sec.label} 段 · ${sec.where || rangeText(sec.from, sec.to)}`);
+              }}
+            />
+          )}
+        </div>
+      ) : null
+    ) : null;
+
   // Where 跟彈 thinks you are: beside the layer chips, off the music (in the
   // header where the chips are there, shorter in the one-line view).
   const followChip =
@@ -1205,7 +1399,7 @@ export function MusicViewer({
       always
       before={
         <>
-          {onOriginal && !editing && !annotating && <ViewSwitch score={score} view="music" />}
+          {(onOriginal || (onLook && layout !== 'wide')) && !editing && !annotating && <ViewSwitch score={score} view="music" pages={!!onOriginal} onLook={layout !== 'wide' ? onLook : undefined} />}
           {mode === 'lines' && (
             <button className="layer-chip" aria-pressed={bigLine} onClick={() => setBigLine(!bigLine)}>
               放大一行
@@ -1215,6 +1409,12 @@ export function MusicViewer({
       }
       after={
         <>
+          {analysis && !editing && !annotating && (
+            <button className="layer-chip" aria-pressed={theoryOn} onClick={toggleTheory} title={theoryOn ? '隱藏樂理' : '在譜上標出和弦和積木'}>
+              <span className="layer-chip__dot" style={{ background: 'var(--accent)' }} />
+              樂理
+            </button>
+          )}
           <OmrStatusChip score={score} onOpen={() => setOmrOpen(true)} />
           {hasLyrics && (
             <button className="layer-chip" aria-pressed={lyrics} onClick={() => void updateProgress(score.id, { lyrics: !lyrics })}>
@@ -1445,11 +1645,18 @@ export function MusicViewer({
       )}
 
       <div className="viewer__body">
+        <div className="viewer__main">
+        {strip}
         <div
           ref={stageRef}
           className={`viewer__stage music-stage music-stage--${mode}${annotating ? ' viewer__stage--annotating' : ''}${editing ? ' music-stage--editing' : ''}${bigLine ? ' music-stage--big' : ''}${playing ? ' music-stage--playing' : ''}`}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
+          onTouchEnd={(e) => {
+            if (!swallowMouse.current) return;
+            swallowMouse.current = false;
+            if (e.cancelable) e.preventDefault();
+          }}
           onPointerCancel={() => {
             cancelLong();
             liftHold();
@@ -1481,6 +1688,7 @@ export function MusicViewer({
               />
             ))}
         </div>
+        </div>
 
         {mode === 'lines' && !annotating && !editing && (
           <nav className="rail rail--music" aria-label="播放">
@@ -1501,10 +1709,13 @@ export function MusicViewer({
                 標註
               </button>
               <button role="tab" aria-selected={tab === 'edit'} onClick={startEditing}>
-                編輯音符
+                {analysis ? '編輯' : '編輯音符'}
               </button>
               <button role="tab" aria-selected={tab === 'practice'} onClick={openPractice}>
                 練習
+              </button>
+              <button role="tab" aria-selected={tab === 'look'} onClick={openLook}>
+                看懂
               </button>
             </div>
             {tab === 'edit' && editing ? (
@@ -1513,6 +1724,30 @@ export function MusicViewer({
               annotBar('panel')
             ) : tab === 'practice' && !editing && !annotating ? (
               practicePanel('panel')
+            ) : tab === 'look' && !editing && !annotating ? (
+              theory ? (
+                <AnalysisView
+                  score={score}
+                  theory={theory}
+                  progress={progress}
+                  variant="panel"
+                  sel={sel}
+                  onBlock={pickBlock}
+                  onDetails={setBlockSheet}
+                  onSection={jumpToMeasure}
+                  onStep={(i) => startCoach(stepCoach(theory.analysis, i))}
+                  onPracticeBlock={(id) => {
+                    const b = theory.blocks.find((x) => x.id === id);
+                    if (b) startCoach(blockCoach(theory.analysis, b));
+                  }}
+                  onBook={() => navigate('/journal?book=1')}
+                />
+              ) : theory === null ? (
+                <div className="th-empty th-empty--panel">
+                  <h3>エルマ 還沒分析這首</h3>
+                  <p>跟 Claude 說「分析新歌」，看完就會出現在這裡：這首由哪幾段組成、有哪些可以帶到別首的積木，和建議的練法。</p>
+                </div>
+              ) : null
             ) : (
               <MusicInfo score={score} measures={doc?.measures().length} annot={annAll} onEdit={() => setInfoOpen(true)} onDownload={() => void download()} onExport={() => setExporting(true)} onOriginal={onOriginal} onRerun={onOriginal && (() => setOmrOpen(true))} />
             )}
@@ -1538,6 +1773,29 @@ export function MusicViewer({
           onFollow={cueFollow}
           onClose={() => setCueMenu(null)}
           justOpened={justOpened}
+        />
+      )}
+
+      {sheetBlock && theory && (
+        <BlockSheet
+          b={sheetBlock}
+          nudged={theory.nudges.includes(sheetBlock.id)}
+          onClose={() => setBlockSheet(null)}
+          onBar={(bar) => {
+            setBlockSheet(null);
+            setSel(sheetBlock.id);
+            setPendingJump({ bar, th: true });
+          }}
+          onShow={() => {
+            setBlockSheet(null);
+            setSel(sheetBlock.id);
+            const bars = [...sheetBlock.block.bars].sort((x, y) => x - y);
+            if (bars.length && !barOnScreen(bars)) setPendingJump({ bar: bars[0], th: true });
+          }}
+          onPractice={() => {
+            setBlockSheet(null);
+            startCoach(blockCoach(theory.analysis, sheetBlock));
+          }}
         />
       )}
 

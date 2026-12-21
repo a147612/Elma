@@ -89,6 +89,19 @@ export function collectPractice(scoreId: string): PracticeLog | null {
   return collectors.get(scoreId)?.() ?? null;
 }
 
+const doneNotes = new Map<string, string[]>();
+
+/** 「練好了」 on a practice step: a line for today's 日記, written with the sitting. */
+export function noteDone(scoreId: string, text: string) {
+  doneNotes.set(scoreId, [...(doneNotes.get(scoreId) ?? []), text]);
+}
+
+export function collectDone(scoreId: string): string[] {
+  const list = doneNotes.get(scoreId) ?? [];
+  doneNotes.delete(scoreId);
+  return list;
+}
+
 /** The session tracker listens: 「結束，寫進日記」 writes the sitting right away. */
 export function onFlushRequest(scoreId: string, fn: () => void): () => void {
   const set = flushers.get(scoreId) ?? new Set();

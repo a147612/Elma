@@ -31,7 +31,7 @@ export type SyncStatus = {
   error: string | null;
 };
 
-const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session', 'annotation', 'config'];
+const KINDS: RecordKind[] = ['category', 'score', 'progress', 'session', 'annotation', 'config', 'analysis', 'concept', 'mastery'];
 
 let status: SyncStatus = {
   state: cloudConfigured ? 'signedOut' : 'off',

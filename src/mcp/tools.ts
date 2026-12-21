@@ -1,3 +1,4 @@
+import { analysedAt, analysisJson, saveAnalysis, theoryBook } from './analysis';
 import { scoreSummary } from './describe';
 import { applyEdits, EDIT_OPS_DOC, type EditOp } from './edits';
 import { importScore, metaPatch, prepareUpload, type Meta } from './importer';
@@ -6,6 +7,7 @@ import { measureList, measuresText, musicSummary } from './musicText';
 import { checkRecognition, startRecognition } from './omr';
 import { addSuggestions, listSuggestions, removeSuggestions, type SuggestionIn } from './suggest';
 import { makeVersion, type CutArgs } from './versions';
+import { KIND_ORDER } from '../lib/music/theory';
 import type { Backend } from './backend';
 
 // The tools Claude sees. Descriptions are written for Claude; results are
@@ -51,11 +53,11 @@ export const TOOLS: Tool[] = [
   {
     name: 'list_scores',
     title: 'List scores',
-    description: 'List the scores in Luke’s エルマ library (sheet-music app), newest first. Optional query matches title, reading, composer, tags or category.',
+    description: 'List the scores in Luke’s エルマ library (sheet-music app), newest first. Optional query matches title, reading, composer, tags or category. Playable scores say whether they have a 看懂這首 analysis yet ("not analysed").',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 } } },
     annotations: { readOnlyHint: true },
     async run(lib, a) {
-      const [scores, cats] = await Promise.all([lib.scores(), lib.categories()]);
+      const [scores, cats, analysed] = await Promise.all([lib.scores(), lib.categories(), analysedAt(lib)]);
       const catName = new Map(cats.map((c) => [c.id, c.name]));
       const q = typeof a.query === 'string' ? a.query.trim().toLowerCase() : '';
       const list = scores
@@ -68,7 +70,9 @@ export const TOOLS: Tool[] = [
         .slice(0, Number(a.limit ?? 50));
       if (!list.length) return q ? `No score matches "${q}".` : 'The library is empty.';
       const lines = list.map((s) => {
-        const play = s.music ? `playable ${s.music.measures ?? '?'} measures, ${s.music.fixes} fixes` : s.omr?.status === 'running' ? 'recognising…' : s.omr?.status === 'failed' ? 'recognition failed' : 'picture only';
+        const an = analysed.get(s.id);
+        const look = s.music ? (an ? `, analysed ${new Date(an.at).toISOString().slice(0, 10)}` : ', not analysed') : '';
+        const play = s.music ? `playable ${s.music.measures ?? '?'} measures, ${s.music.fixes} fixes${look}` : s.omr?.status === 'running' ? 'recognising…' : s.omr?.status === 'failed' ? 'recognition failed' : 'picture only';
         const cs = (s.categoryIds ?? []).map((id) => catName.get(id)).filter(Boolean).join('/');
         const ver = s.versionOf ? `${s.versionLabel || '簡單版'}, ` : '';
         return `- ${s.title}${s.composer ? ` — ${s.composer}` : ''} [${ver}${s.source}, ${s.pageCount}p, ${play}${s.difficulty ? `, ★${s.difficulty}` : ''}${cs ? `, ${cs}` : ''}] id ${s.id}`;
@@ -97,7 +101,9 @@ export const TOOLS: Tool[] = [
       }
       const { rec } = await lib.annotations(id, 0);
       const sugg = (rec?.items ?? []).filter((i) => !i.del && i.by === 'elma');
-      return scoreSummary(score, cats, music, sugg.filter((i) => i.s).length, sugg.filter((i) => !i.s).length);
+      const an = score.music ? (await analysedAt(lib)).get(id) : undefined;
+      const look = !score.music ? '' : an ? `\n看懂這首: analysed ${new Date(an.at).toISOString().slice(0, 10)} (${an.blocks.length} 積木, ${an.steps.length} steps); get_analysis reads it` : '\n看懂這首: not analysed yet (save_analysis)';
+      return scoreSummary(score, cats, music, sugg.filter((i) => i.s).length, sugg.filter((i) => !i.s).length) + look;
     },
   },
   {
@@ -338,6 +344,132 @@ export const TOOLS: Tool[] = [
     async run(lib, a) {
       const n = await removeSuggestions(lib, str(a, 'score_id'), Array.isArray(a.ids) ? (a.ids as string[]) : null);
       return n ? `Withdrew ${n} pending suggestion${n > 1 ? 's' : ''}.` : 'No pending suggestions matched.';
+    },
+  },
+  {
+    name: 'get_theory_book',
+    title: 'Read the 樂理本',
+    description:
+      'Luke’s 樂理本 (theory notebook): every 積木 (building block: a chord move, bass line, left-hand pattern, motif or rhythm) found in his analysed songs, with its fixed id, the songs that use it, and Luke’s own status — new 還沒練, practised 練過, known 熟了. Only Luke sets the status. Read this before save_analysis so the same idea keeps one id and one name across songs.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    async run(lib) {
+      return theoryBook(lib);
+    },
+  },
+  {
+    name: 'get_analysis',
+    title: 'Read a song analysis',
+    description: 'The 看懂這首 analysis of a score as JSON in save_analysis’ own shape (measure numbers as read_music shows them), to check it or revise and save it again.',
+    inputSchema: { type: 'object', properties: { score_id: scoreId }, required: ['score_id'] },
+    annotations: { readOnlyHint: true },
+    async run(lib, a) {
+      return analysisJson(lib, str(a, 'score_id'));
+    },
+  },
+  {
+    name: 'save_analysis',
+    title: 'Save a song analysis (看懂這首)',
+    description: `Write the 看懂這首 analysis of a playable score, which Luke reads in エルマ beside 樂譜｜原譜, and add the song's 積木 to his 樂理本. It replaces the score's previous analysis. Luke is a hobby pianist who feels he memorises songs note by note: show him that a song is a few repeated parts and a few reusable 積木, and how to practise it.
+
+How to analyse: get_theory_book first; read_music every measure; group identical left-hand measures; name chords from the bass plus the strong-beat melody notes (use printed chord names when the sheet has them, printed:true); check against a published chord chart when you can. Write everything for Luke in 繁體中文, note names in ドレミ, chords as numbers 1–7 (like 簡譜, with the chord name beside); Roman numerals only in a concept's formal name. Every claim names its measures.
+
+Fields:
+- headline: the one sentence that makes the song small (≤40 chars), e.g. 67 小節，其實只有 5 種段落.
+- stats: two facts [{value, unit, label}], e.g. {value:"6", unit:"種", label:"左手的走法"}. エルマ adds a third: how many 積木 Luke has practised.
+- key: e.g. "C 大調". note: one line on the key and where the chords come from (printed or worked out).
+- sections: in PLAY order (repeats written out), each {label (A, B… as printed), kind (${KIND_ORDER.join(' | ')}; same material = same kind = same colour), from, to (measures to jump to), len (measures played, default to−from+1), where (optional words, e.g. 反覆第 1–7 小節，接第 21 小節), text (what it is and which section it equals)}.
+- concepts: 積木 that are new to the 樂理本, or whose words you improve: {id (lowercase-dashes, fixed forever, e.g. cadence-4-5-1), name (plain words, ≤8 chars, e.g. 回家三步), sig (e.g. 4→5→1), formal (e.g. IV–V–I（下屬→屬→主）), group (harmony | left | melody | rhythm), what (是什麼), how (怎麼記), try (optional next thing to try)}. The same move in another key is the SAME 積木: reuse its id.
+- blocks: this song's 積木 in the order Luke should meet them (their ① ② … numbers follow this order; refer to them that way in texts), each {concept (id), hand (left | right | both | rhythm), bars (every measure where it is), count (optional words instead of "N 小節"), chords (e.g. "F → G → C"), keys {lo, hi (MIDI, 4–36 apart), marks [[midi, "4"], …]} for the keyboard picture, play [[midi, beats], …] for 聽聽看 (0 = rest), bpm, rhythm (16 sixteenths of one bar: x struck, - held, . rest) + rhythm_bar for rhythm 積木, what / how (only if this song needs its own words), also (where else Luke has met it, e.g. "Butter-Fly 第 45–47 小節：シ♭ → ド → ファ。")}. Explain 積木 Luke marked practised/known in one sentence; new ones fully.
+- steps: 建議練法, usually five: left-hand skeleton → right-hand motif → hands together on the most repeated section → the remaining new spots → 蓋譜回想 (play from memory, again the next day). Each {title (≤20), text, parts [{from, to}] (A–B loops, up to 4), hand (both | right | left), pct (practice tempo %, e.g. 70), ramp (true: +5 % per clean round), blocks (concept ids it practises), tags (e.g. 不看譜), cue (one line shown on the score while practising)}.
+- chords: for the 樂理 layer on the score, every chord change {measure, note_id (the bass note it sits on, from read_music; or beat), name, degree (1–7, ♯5 / ♭7 when borrowed), printed (true if printed on the sheet), block (concept id it belongs to, if any)}.
+Measures are read_music numbers. Luke's own status (練過 / 熟了) is never set here.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        score_id: scoreId,
+        headline: { type: 'string' },
+        stats: { type: 'array', maxItems: 2, items: { type: 'object', properties: { value: { type: 'string' }, unit: { type: 'string' }, label: { type: 'string' } }, required: ['value', 'label'] } },
+        key: { type: 'string' },
+        note: { type: 'string' },
+        sections: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { label: { type: 'string' }, kind: { type: 'string', enum: KIND_ORDER }, from: { type: ['integer', 'string'] }, to: { type: ['integer', 'string'] }, len: { type: 'integer' }, where: { type: 'string' }, text: { type: 'string' } },
+            required: ['label', 'kind', 'from', 'text'],
+          },
+        },
+        concepts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { id: { type: 'string' }, name: { type: 'string' }, sig: { type: 'string' }, formal: { type: 'string' }, group: { type: 'string', enum: ['harmony', 'left', 'melody', 'rhythm'] }, what: { type: 'string' }, how: { type: 'string' }, try: { type: 'string' } },
+            required: ['id'],
+          },
+        },
+        blocks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              concept: { type: 'string' },
+              hand: { type: 'string', enum: ['left', 'right', 'both', 'rhythm'] },
+              bars: { type: 'array', items: { type: ['integer', 'string'] } },
+              count: { type: 'string' },
+              chords: { type: 'string' },
+              keys: { type: 'object', properties: { lo: { type: 'integer' }, hi: { type: 'integer' }, marks: { type: 'array', items: { type: 'array' } } } },
+              play: { type: 'array', items: { type: 'array' } },
+              bpm: { type: 'number' },
+              rhythm: { type: 'string' },
+              rhythm_bar: { type: ['integer', 'string'] },
+              what: { type: 'string' },
+              how: { type: 'string' },
+              also: { type: 'string' },
+            },
+            required: ['concept', 'hand', 'bars'],
+          },
+        },
+        steps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              text: { type: 'string' },
+              parts: { type: 'array', items: { type: 'object', properties: { from: { type: ['integer', 'string'] }, to: { type: ['integer', 'string'] } } } },
+              hand: { type: 'string', enum: ['both', 'right', 'left'] },
+              pct: { type: 'integer' },
+              ramp: { type: 'boolean' },
+              blocks: { type: 'array', items: { type: 'string' } },
+              tags: { type: 'array', items: { type: 'string' } },
+              cue: { type: 'string' },
+            },
+            required: ['title', 'text'],
+          },
+        },
+        chords: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { measure: { type: ['integer', 'string'] }, note_id: { type: 'string' }, beat: { type: 'number' }, name: { type: 'string' }, degree: { type: 'string' }, printed: { type: 'boolean' }, block: { type: 'string' } },
+            required: ['measure', 'name', 'degree'],
+          },
+        },
+      },
+      required: ['score_id', 'headline', 'sections', 'blocks', 'steps'],
+    },
+    annotations: { idempotentHint: true },
+    async run(lib, a) {
+      const r = await saveAnalysis(lib, str(a, 'score_id'), a);
+      const parts = [
+        `Saved the analysis of “${r.title}”: ${r.blocks} 積木, ${r.steps} steps, ${r.chords} chords.`,
+        r.created.length ? `New in the 樂理本: ${r.created.join('、')}.` : '',
+        r.updated.length ? `Updated: ${r.updated.join('、')}.` : '',
+        r.notPrinted ? `${r.notPrinted} chord${r.notPrinted > 1 ? 's' : ''} marked printed had no matching printed chord in that measure: shown as worked out.` : '',
+        'Luke sees it under 看懂 and a card on the home page once the app syncs.',
+      ];
+      return parts.filter(Boolean).join(' ');
     },
   },
   {
