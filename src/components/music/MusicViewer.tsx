@@ -74,6 +74,8 @@ import { reduced } from '../../lib/motion';
 import { useSongTheory } from '../../hooks/useTheory';
 import { circled, fifthsAfter, rangeText } from '../../lib/music/theory';
 import { theoryMarks } from '../../lib/music/theoryView';
+import { chordGroup, fingerMarks, type FingerMarks } from '../../lib/music/fingerView';
+import { shownName } from '../../lib/music/view';
 import { blockCoach, stepCoach, type CoachReq } from '../../lib/theory';
 import { markStep } from '../../lib/repo';
 import { noteDone } from '../../lib/practice/log';
@@ -363,7 +365,8 @@ export function MusicViewer({
   // ---- layout ----
   const phoneLandscape = layout === 'phone' && landscape;
   const stageRef = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState({ w: 0, h: 0 });
+  /** The stage's content box; `vh` is how tall it shows (line by line, the padding under the last line is not room). */
+  const [stage, setStage] = useState({ w: 0, h: 0, vh: 0 });
   const canSpread = landscape && winW >= 900 && !editing;
   const mode: Mode = phoneLandscape ? 'lines' : editing && layout === 'phone' ? 'scroll' : canSpread && settings.spread === 'auto' ? 'spread' : 'single';
   const showPanel = layout === 'wide' && panel && mode !== 'lines';
@@ -375,7 +378,8 @@ export function MusicViewer({
       const cs = getComputedStyle(el);
       const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const h = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 ? { w, h } : s));
+      const vh = el.clientHeight - parseFloat(cs.paddingTop);
+      setStage((s) => (Math.abs(s.w - w) > 2 || Math.abs(s.h - h) > 2 || Math.abs(s.vh - vh) > 2 ? { w, h, vh } : s));
     };
     // Now, not on the next frame: engraving can start, and the page opening out of
     // its thumbnail has a size to land on.
@@ -411,6 +415,18 @@ export function MusicViewer({
   const marks = useMemo(() => (theoryOn && analysis ? theoryMarks(analysis) : null), [theoryOn, analysis]);
   const flats = fifthsAfter(score.key?.fifths ?? 0, transpose) < 0;
 
+  // ---- annotations, anchored to measures ----
+  const annPages = useScoreAnnotations(score.id);
+  const annAll = annPages?.get(0) ?? NO_ITEMS;
+  const hidden = progress?.hiddenLayers ?? [];
+  // Fingering on notes takes room on the page; hiding its layer gives the room
+  // back. While marking or editing the page keeps still: what changed is laid
+  // out when that ends.
+  const fingersNow = useMemo(() => fingerMarks(annAll, progress?.hiddenLayers ?? []), [annAll, progress?.hiddenLayers]);
+  const fingersKept = useRef<FingerMarks | null>(fingersNow);
+  if (!annotating && !editing && fingersKept.current?.key !== fingersNow?.key) fingersKept.current = fingersNow;
+  const fingers = fingersKept.current;
+
   const eng = useEngraving({
     scoreId: score.id,
     doc,
@@ -423,6 +439,7 @@ export function MusicViewer({
     layout: musicLayout,
     staffPx,
     theory: marks,
+    fingers,
   });
   const total = Math.max(1, eng.pages);
 
@@ -1034,10 +1051,7 @@ export function MusicViewer({
     else if (t !== null) player.seek(t);
   };
 
-  // ---- annotations, anchored to measures ----
-  const annPages = useScoreAnnotations(score.id);
-  const annAll = annPages?.get(0) ?? NO_ITEMS;
-  const hidden = progress?.hiddenLayers ?? [];
+  // ---- annotations, anchored to measures (the items themselves: above) ----
   const visibleFn = useVisible(hidden, settings.noteNames);
   const boxes = useRef(new Map<number, MeasureBox[]>());
   const [boxRev, setBoxRev] = useState(0);
@@ -1097,8 +1111,10 @@ export function MusicViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annAll, boxRev]);
   const showSugg = !hidden.includes('suggest') && !annotating && !editing;
-  const [sugg, setSugg] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The suggestion tapped, with the fingers stacked on the same chord, and the line of music it is on (screen px). */
+  const [sugg, setSugg] = useState<{ id: string; ids: string[]; x: number; y: number; line?: { top: number; bottom: number } } | null>(null);
   const suggItem = sugg ? annAll.find((i) => i.id === sugg.id && i.s) : undefined;
+  const suggGroup = useMemo(() => (sugg ? (sugg.ids.map((id) => annAll.find((i) => i.id === id && i.s)).filter(Boolean) as AnnotItem[]) : []), [sugg, annAll]);
 
   const overlay = (n: number) => (sz: { w: number; h: number; aspect: number }) => (
     <>
@@ -1107,7 +1123,7 @@ export function MusicViewer({
         <TheoryLayer boxes={boxes.current.get(n)} analysis={analysis} blocks={theory.blocks} numberOf={numberOf} semis={transpose} flats={flats} sel={sel} rightHand={mode !== 'lines'} w={sz.w} h={sz.h} aspect={sz.aspect} />
       )}
       {cueBase && <CueLayer boxes={boxes.current.get(n)} id={cueBase} w={sz.w} h={sz.h} aspect={sz.aspect} />}
-      {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
+      {showSugg && <SuggestLayer items={suggItems.get(n) ?? NO_ITEMS} selected={sugg?.ids} w={sz.w} h={sz.h} aspect={sz.aspect} palette={palette} />}
       {annotOverlay(n, sz)}
     </>
   );
@@ -1243,7 +1259,19 @@ export function MusicViewer({
     }
     const sg = s.target?.closest?.('[data-sugg]');
     if (sg) {
-      setSugg({ id: sg.getAttribute('data-sugg')!, x: e.clientX, y: e.clientY });
+      // A finger's tap is followed by mouse events: they must not land on the popover's backdrop and close it.
+      if (e.pointerType !== 'mouse') swallowMouse.current = true;
+      const id = sg.getAttribute('data-sugg')!;
+      // The fingers on one chord open together; the popover stands clear of their line of music.
+      const ids = chordGroup(doc, annAll, id, (i) => !!i.s).map((i) => i.id);
+      let line: { top: number; bottom: number } | undefined;
+      sg.closest('.music-page')
+        ?.querySelectorAll('g.system')
+        .forEach((g) => {
+          const r = g.getBoundingClientRect();
+          if (e.clientY >= r.top - 40 && e.clientY <= r.bottom + 40 && (!line || Math.abs(e.clientY - (r.top + r.bottom) / 2) < Math.abs(e.clientY - (line.top + line.bottom) / 2))) line = { top: r.top, bottom: r.bottom };
+        });
+      setSugg({ id, ids: ids.length ? ids : [id], x: e.clientX, y: e.clientY, line });
       return;
     }
     const markEl = s.target?.closest?.(MARKS);
@@ -1639,6 +1667,8 @@ export function MusicViewer({
       svg={eng.svg(n)}
       w={w}
       h={h}
+      // Line by line, a line taller than the screen (放大一行 with fingering) shrinks to fit.
+      maxH={mode === 'lines' && stage.vh > 120 ? stage.vh : undefined}
       selected={editing ? selected : null}
       className={cls}
       onBoxes={onBoxes}
@@ -1955,16 +1985,19 @@ export function MusicViewer({
       {sugg && suggItem && (
         <SuggestPop
           item={suggItem}
+          group={suggGroup}
+          noteName={(it) => shownName(doc, it.n, transpose, flats, settings.noteNames)}
+          line={sugg.line}
           x={sugg.x}
           y={sugg.y}
           onClose={() => setSugg(null)}
           onAccept={() => {
             setSugg(null);
-            void resolveSuggestions(score.id, annAll, [suggItem.id], 'accept');
+            void resolveSuggestions(score.id, annAll, suggGroup.length ? suggGroup.map((i) => i.id) : [suggItem.id], 'accept');
           }}
           onDelete={() => {
             setSugg(null);
-            void resolveSuggestions(score.id, annAll, [suggItem.id], 'delete');
+            void resolveSuggestions(score.id, annAll, suggGroup.length ? suggGroup.map((i) => i.id) : [suggItem.id], 'delete');
           }}
         />
       )}

@@ -7,6 +7,7 @@ import { verovio } from '../../lib/music/verovio';
 import { capBreaks, capLines, LINE_SLACK, withForcedBreaks, withLineBreaks } from '../../lib/music/lines';
 import { addNoteNames, transposeArg, viewCopy, widenCjk } from '../../lib/music/view';
 import type { TheoryMarks } from '../../lib/music/theoryView';
+import type { FingerMarks } from '../../lib/music/fingerView';
 import type { NoteNames } from '../../lib/settings';
 import type { Hands } from '../../lib/types';
 
@@ -36,6 +37,8 @@ export type EngraveParams = {
   staffPx: number;
   /** The 樂理 layer is on: room for its marks. */
   theory?: TheoryMarks | null;
+  /** Fingering on notes: room for it (fingerView.ts). */
+  fingers?: FingerMarks | null;
 };
 
 export type Engraving = {
@@ -134,8 +137,8 @@ export function useEngraving(p: EngraveParams): Engraving {
   const layoutOpts = p.layout ? layoutOptions(p.layout, p.staffPx) : null;
   const lines = p.layout?.kind === 'lines' ? p.layout : null;
   const musicKey = p.doc ? `${p.scoreId}|${p.rev}|${p.transpose}|${p.names}|${p.lyrics}|${p.showHidden}` : '';
-  // The 樂理 layer only changes what is drawn, not what is played.
-  const drawKey = musicKey && p.theory ? `${musicKey}|th:${p.theory.key}` : musicKey;
+  // The 樂理 layer and the room for fingering only change what is drawn, not what is played.
+  const drawKey = musicKey ? `${musicKey}${p.theory ? `|th:${p.theory.key}` : ''}${p.fingers ? `|fg:${p.fingers.key}` : ''}` : '';
   // Line by line, where the lines break depends on the layout too: a new
   // layout is a new document. Pages are only laid out again.
   const docKey = drawKey && lines ? `${drawKey}|${lines.perLine}|${JSON.stringify(layoutOpts)}` : drawKey;
@@ -154,7 +157,7 @@ export function useEngraving(p: EngraveParams): Engraving {
         } else {
           let prep = prepared.current?.key === drawKey ? prepared.current : null;
           if (!prep) {
-            const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics, theory: p.theory });
+            const view = viewCopy(p.doc!, { showHidden: p.showHidden, lyrics: p.lyrics, theory: p.theory, fingers: p.fingers });
             const tr = transposeArg(p.transpose);
             if (p.names !== 'off') {
               // Only for the sounding pitches (after transposing): no lines needed.

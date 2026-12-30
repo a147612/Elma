@@ -88,6 +88,6 @@ describe('樂理 layer room', () => {
     const view = new MeiDoc(viewCopy(doc, { showHidden: false, lyrics: true, theory: theoryMarks(a) }));
     expect(view.el(idOf(h))).toBeNull();
     expect(view.all('harm').filter((x) => x.textContent === 'Am7')).toHaveLength(0);
-    expect(view.el('elma-th-c0')?.textContent).toBe('6 Am7');
+    expect(view.el('elma-th-c0')?.textContent).toBe('600 Am7');
   });
 });

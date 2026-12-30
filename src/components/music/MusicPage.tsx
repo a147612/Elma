@@ -16,6 +16,8 @@ type Props = {
   w: number;
   /** Fixed height (page layout), or undefined for a line. */
   h?: number;
+  /** A line no taller than this: one that would be is drawn narrower. */
+  maxH?: number;
   selected?: string | null;
   className?: string;
   onBoxes?: (n: number, boxes: MeasureBox[], aspect: number) => void;
@@ -23,7 +25,7 @@ type Props = {
   label?: string;
 };
 
-export const MusicPage = memo(function MusicPage({ n, svg, w, h, selected, className, onBoxes, overlay, label }: Props) {
+export const MusicPage = memo(function MusicPage({ n, svg, w: full, h, maxH, selected, className, onBoxes, overlay, label }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState<number | null>(null);
   const hadSvg = useRef(!!svg);
@@ -51,6 +53,7 @@ export const MusicPage = memo(function MusicPage({ n, svg, w, h, selected, class
     return () => target?.classList.remove('is-selected');
   }, [selected, svg]);
 
+  const w = !h && maxH && aspect && full / aspect > maxH ? Math.round(maxH * aspect) : full;
   const height = h ?? (aspect ? w / aspect : undefined);
   return (
     <div className={`music-page${className ? ` ${className}` : ''}`} data-page={n} style={{ width: w, height, minHeight: h ? undefined : 60 }}>

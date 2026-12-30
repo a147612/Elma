@@ -3,6 +3,7 @@ import type { NoteNames } from '../settings';
 import type { Score } from '../types';
 import { MeiDoc } from './mei';
 import type { Engine } from './verovio';
+import type { FingerMarks } from './fingerView';
 import { addNoteNames, transposeArg, viewCopy, widenCjk, type PrintHead } from './view';
 
 // A playable score laid out on A4 paper, for export and library thumbnails.
@@ -32,7 +33,13 @@ export const PRINT_OPTIONS: VerovioOptions = {
   justifyVertically: true,
 };
 
-export type PrintSettings = { lyrics: boolean; names: NoteNames; transpose: number };
+export type PrintSettings = {
+  lyrics: boolean;
+  names: NoteNames;
+  transpose: number;
+  /** Fingering on notes that goes on the paper: room for it, as on screen. */
+  fingers?: FingerMarks | null;
+};
 
 /** Title, and composer / arranger, for the first page. */
 export function printHead(score: Score, transpose: number, keyName?: string): PrintHead {
@@ -43,7 +50,7 @@ export function printHead(score: Score, transpose: number, keyName?: string): Pr
 
 /** Lay the score out on A4 pages in `eng`; returns the number of pages. */
 export async function layOutForPrint(eng: Engine, mei: string, score: Score, s: PrintSettings, keyName?: string): Promise<number> {
-  const view = viewCopy(new MeiDoc(mei), { showHidden: false, lyrics: s.lyrics, head: printHead(score, s.transpose, keyName) });
+  const view = viewCopy(new MeiDoc(mei), { showHidden: false, lyrics: s.lyrics, head: printHead(score, s.transpose, keyName), fingers: s.fingers });
   const tr = transposeArg(s.transpose);
   if (s.names !== 'off') {
     const r = await eng.load(view, PRINT_OPTIONS, tr, { withPitches: true, returnMei: true });
@@ -59,6 +66,7 @@ g.staff > path { color: #3a3833; }
 g.verse.elma-name { color: #3d5f92; fill: #3d5f92; font-family: -apple-system, 'Hiragino Sans', 'PingFang TC', 'Noto Sans JP', 'Noto Sans TC', sans-serif; }
 g.verse.elma-name tspan[font-size] { font-size: 320px; font-weight: 500; }
 g.verse:not(.elma-name) { color: #7f3c20; fill: #7f3c20; font-family: 'Hiragino Mincho ProN', 'Songti TC', 'Noto Serif JP', 'Noto Serif TC', serif; }
+g.elma-fing { opacity: 0; }
 g.pgHead { font-family: 'Hiragino Mincho ProN', 'Songti TC', 'Noto Serif JP', 'Noto Serif TC', serif; }
 `;
 
