@@ -3,6 +3,7 @@ import { layerOf, PAGE_W, PAPER_PALETTE } from './annot/model';
 import { db } from './db';
 import { loadImage } from './images';
 import { measureBoxes, toPage } from './music/anchor';
+import { fingerMarks } from './music/fingerView';
 import { A4, layOutForPrint, svgCanvas, svgRoot } from './music/print';
 import { openEngine } from './music/verovio';
 import { canvasToBlob, closePdf, openPdf, renderPage, type PDFDocumentProxy } from './pdf';
@@ -267,7 +268,7 @@ export async function exportMusic(score: Score, mei: string, o: MusicExportOptio
   const eng = openEngine();
   try {
     onProgress(0, 0);
-    const total = await layOutForPrint(eng, mei, score, { lyrics: o.lyrics, names: o.names, transpose: o.transpose }, o.keyName);
+    const total = await layOutForPrint(eng, mei, score, { lyrics: o.lyrics, names: o.names, transpose: o.transpose, fingers: fingerMarks(items, []) }, o.keyName);
     onProgress(0, total);
     const pdf = o.format === 'pdf' ? await (await import('pdf-lib')).PDFDocument.create() : null;
     pdf?.setTitle(score.title);

@@ -1,4 +1,5 @@
 import type { AnnotItem } from '../types';
+import { FING_ID } from './fingerView';
 
 // Marks drawn on an engraved score are stored against a measure, not a page:
 // the same score is laid out differently on a phone, a tablet, or after a
@@ -33,7 +34,12 @@ export type MeasureBox = {
   busy?: Rect[];
   /** Room Verovio left for the 樂理 layer (theoryView.ts), by id: chord symbols and 積木 brackets. */
   th?: Record<string, Rect>;
+  /** Room Verovio kept for fingering on notes (fingerView.ts), by item id: the digit's centre and size. */
+  fg?: Record<string, Kept>;
 };
+
+/** Where a digit goes in the room Verovio kept for it (page units, page margin left out like x / y). */
+export type Kept = { x: number; y: number; size: number };
 
 export type Rect = { x1: number; y1: number; x2: number; y2: number };
 
@@ -70,9 +76,17 @@ function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<str
   // fingers of a chord stack in pitch order.
   type P = { it: Anchored; b: MeasureBox; pos: NotePos; below: boolean };
   const placed: P[] = [];
+  const out = new Map<string, { x: number; y: number; size: number }>();
+  const r1 = (n: number) => Math.round(n * 10) / 10;
   for (const it of items) {
     if (!it.n || it.t !== 'finger') continue;
     const b = it.m ? byId.get(it.m) : undefined;
+    const kept = b?.fg?.[it.id];
+    if (b && kept) {
+      // Verovio kept room for it (fingerView.ts): the digit goes in the middle.
+      out.set(it.id, { x: r1(kept.x + (b.ox ?? 0)), y: r1(kept.y + (b.oy ?? 0)), size: r1(kept.size) });
+      continue;
+    }
     const raw = b?.notes?.[it.n];
     if (!b || !raw) continue;
     const pos = { ...raw, x: raw.x + (b.ox ?? 0), y: raw.y + (b.oy ?? 0) };
@@ -84,7 +98,6 @@ function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<str
     const key = `${p.b.id}|${p.pos.staff}|${Math.round(p.pos.x / (p.b.sp * 0.8))}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
-  const out = new Map<string, { x: number; y: number; size: number }>();
   for (const g of groups.values()) {
     const below = g[0].below;
     // Nearest the staff first: the lowest note above, the highest below.
@@ -111,7 +124,9 @@ function noteAnchored(items: Anchored[], byId: Map<string, MeasureBox>): Map<str
     // Keep clear of chord names, lyrics and note names: first try the usual
     // place, then closer to the staff, then past them (if that is not too
     // far from the notes); otherwise sit close and cover them.
-    const busy = (b.busy ?? []).map((o) => ({ x1: o.x1 + ox, x2: o.x2 + ox, y1: o.y1 + oy, y2: o.y2 + oy }));
+    // (Fingering in kept room counts too: these are only waiting for theirs.)
+    const kept = Object.values(b.fg ?? {}).map((k) => ({ x1: k.x - k.size * 0.4, x2: k.x + k.size * 0.4, y1: k.y - k.size * 0.5, y2: k.y + k.size * 0.5 }));
+    const busy = [...(b.busy ?? []), ...kept].map((o) => ({ x1: o.x1 + ox, x2: o.x2 + ox, y1: o.y1 + oy, y2: o.y2 + oy }));
     const pad = r + b.sp * 0.3;
     const hits = (ys: number[]) => {
       const lo = Math.min(...ys) - pad;
@@ -185,8 +200,13 @@ export function toPage(items: AnnotItem[], boxes: MeasureBox[]): AnnotItem[] {
     }
     if (it.n && it.t === 'finger') {
       const p = onNotes.get(it.id);
-      if (p) out.push({ ...rest, x: p.x, y: p.y, size: p.size } as AnnotItem);
-      continue;
+      if (p) {
+        out.push({ ...rest, x: p.x, y: p.y, size: p.size } as AnnotItem);
+        continue;
+      }
+      // エルマ's own have no place of their own. A digit Luke put on a note
+      // whose note is gone (the music was edited) stays where he put it.
+      if (it.by) continue;
     }
     const b = it.m ? byId.get(it.m) : undefined;
     if (!b) continue;
@@ -214,18 +234,77 @@ export function boxFor(boxes: MeasureBox[], x: number, y: number): MeasureBox | 
   return best;
 }
 
+function anchorIn(it: AnnotItem, b: MeasureBox): AnnotItem {
+  const r = (n: number) => Math.round(n * 1000) / 1000;
+  const mapped = mapItem(it, (x) => r((x - b.x) / b.sp), (y) => r((y - b.y) / b.sp), (s) => r(s / b.sp));
+  return { ...mapped, m: b.id } as AnnotItem;
+}
+
 /** Page items (after drawing) → anchored items. */
 export function fromPage(items: AnnotItem[], boxes: MeasureBox[]): AnnotItem[] {
   const out: AnnotItem[] = [];
   for (const it of items) {
     const p = refPoint(it);
     const b = boxFor(boxes, p.x, p.y);
-    if (!b) continue;
-    const r = (n: number) => Math.round(n * 1000) / 1000;
-    const mapped = mapItem(it, (x) => r((x - b.x) / b.sp), (y) => r((y - b.y) / b.sp), (s) => r(s / b.sp));
-    out.push({ ...mapped, m: b.id } as AnnotItem);
+    if (b) out.push(anchorIn(it, b));
   }
   return out;
+}
+
+/**
+ * The note a digit put down at (x, y) belongs to: right above the top staff
+ * (the right hand) or right below the bottom one (the left hand), over a note
+ * or chord. In a chord, the farther from the staff, the higher the note above
+ * it and the lower below it, as the fingers stack; a note that already has a
+ * finger gives way to the next. `size` is the digit's (page units).
+ */
+export function noteAt(boxes: MeasureBox[], x: number, y: number, size: number, taken: ReadonlySet<string> = new Set()): { box: MeasureBox; note: string } | null {
+  let best: { b: MeasureBox; id: string; p: NotePos; dx: number } | null = null;
+  for (const b of boxes) {
+    const staves = b.staves ?? [];
+    if (!staves.length || !b.notes) continue;
+    const ox = b.ox ?? 0;
+    const oy = b.oy ?? 0;
+    const last = staves.length - 1;
+    for (const [id, p] of Object.entries(b.notes)) {
+      const below = staves.length > 1 && p.staff === last;
+      if (!below && p.staff !== 0) continue;
+      const dx = Math.abs(x - (p.x + ox));
+      if (dx > b.sp * 1.1 || (best && dx >= best.dx)) continue;
+      const st = staves[p.staff];
+      if (below ? y <= st.bottom + oy : y >= st.top + oy) continue;
+      // Not too far out (the line above or below is nearer then).
+      const ny = p.y + oy;
+      const dist = below ? y - Math.max(st.bottom + oy, ny) : Math.min(st.top + oy, ny) - y;
+      if (dist > b.sp * 7) continue;
+      best = { b, id, p, dx };
+    }
+  }
+  if (!best) return null;
+  const { b, p } = best;
+  const oy = b.oy ?? 0;
+  const below = (b.staves?.length ?? 1) > 1 && p.staff === (b.staves?.length ?? 1) - 1;
+  // The chord: notes of that staff standing in the same place.
+  const chord = Object.entries(b.notes ?? {})
+    .filter(([, q]) => q.staff === p.staff && Math.abs(q.x - p.x) < b.sp * 1.2)
+    .map(([id, q]) => ({ id, y: q.y + oy }))
+    // From the staff outwards: lowest note first above, highest first below.
+    .sort((a, c) => (below ? a.y - c.y : c.y - a.y));
+  const st = b.staves![p.staff];
+  const edge = below ? Math.max(st.bottom + oy, ...chord.map((c) => c.y + b.sp * 0.5)) : Math.min(st.top + oy, ...chord.map((c) => c.y - b.sp * 0.5));
+  const dist = below ? y - edge : edge - y;
+  if (dist < -b.sp * 0.6 || dist > b.sp * 7) return null;
+  const want = Math.max(0, Math.min(chord.length - 1, Math.floor(Math.max(0, dist) / Math.max(size, b.sp * 1.4))));
+  let pick = want;
+  for (let d = 0; d < chord.length; d++) {
+    const cands = [want - d, want + d].filter((i) => i >= 0 && i < chord.length);
+    const free = cands.find((i) => !taken.has(chord[i].id));
+    if (free !== undefined) {
+      pick = free;
+      break;
+    }
+  }
+  return { box: b, note: chord[pick].id };
 }
 
 /**
@@ -233,6 +312,8 @@ export function fromPage(items: AnnotItem[], boxes: MeasureBox[]): AnnotItem[] {
  * on this page (their measure is here) are swapped for the new ones.
  */
 export function mergePage(all: AnnotItem[], boxes: MeasureBox[], nextPageItems: AnnotItem[]): AnnotItem[] {
+  const known = new Set(all.map((it) => it.id));
+  const fingered = new Set((all as Anchored[]).filter((it) => it.t === 'finger' && it.n && !it.del).map((it) => it.n!));
   const here = new Set(boxes.map((b) => b.id));
   const mine = (all as Anchored[]).filter((it) => it.m && here.has(it.m));
   const keep = (all as Anchored[]).filter((it) => !it.m || !here.has(it.m));
@@ -251,7 +332,17 @@ export function mergePage(all: AnnotItem[], boxes: MeasureBox[], nextPageItems: 
     if (same && original.has(it.id)) out.push(original.get(it.id)!);
     else changed.push(it);
   }
-  return [...out, ...fromPage(changed, boxes)];
+  const placed: AnnotItem[] = [];
+  for (const it of changed) {
+    // A new digit right above or below a note hangs on that note: it gets the
+    // room Verovio keeps, like エルマ 建議, and follows the note on any screen.
+    const on = it.t === 'finger' && !it.s && !known.has(it.id) ? noteAt(boxes, it.x, it.y, it.size, fingered) : null;
+    if (on) {
+      fingered.add(on.note);
+      placed.push({ ...anchorIn(it, on.box), n: on.note } as AnnotItem);
+    } else placed.push(...fromPage([it], boxes));
+  }
+  return [...out, ...placed];
 }
 
 function parseLine(d: string | null): { x1: number; y: number; x2: number } | null {
@@ -275,6 +366,29 @@ function bboxOf(el: Element): DOMRect | null {
     return null;
   }
 }
+
+/**
+ * The digit's place in a <fing> Verovio drew (fingerView.ts), read from the
+ * text itself rather than measured, so it is the same in the browser and in a
+ * detached copy (export): x is the text's centre, y its baseline.
+ */
+function keptOf(el: Element, k: number): Kept | null {
+  const t = el.querySelector('text');
+  const x = Number(t?.getAttribute('x'));
+  const y = Number(t?.getAttribute('y'));
+  const sized = Array.from(el.querySelectorAll('[font-size]'))
+    .map((e) => parseFloat(e.getAttribute('font-size') ?? ''))
+    .filter((v) => v > 0);
+  const fs = sized.length ? sized[sized.length - 1] : 0;
+  if (!t || !Number.isFinite(x) || !Number.isFinite(y) || !fs) return null;
+  // Verovio keeps the font's full height (ascent and descent) for the text.
+  return { x: x * k, y: (y - fs * FING_MID) * k, size: fs * FING_SIZE * k };
+}
+
+/** Middle of a digit above its baseline, in font sizes (the room Verovio keeps for it). */
+const FING_MID = 0.34;
+/** A digit fills the height Verovio keeps for it: about one font size. */
+const FING_SIZE = 1.04;
 
 function translateOf(use: Element | null): { x: number; y: number } | null {
   if (!use) return null;
@@ -322,6 +436,11 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
       const r = bboxOf(el);
       if (r && el.id) th[el.id] = { x1: r.x * k, y1: r.y * k, x2: (r.x + r.width) * k, y2: (r.y + r.height) * k };
     });
+    const fg: Record<string, Kept> = {};
+    m.querySelectorAll('g.elma-fing').forEach((el) => {
+      const kept = el.id.startsWith(FING_ID) ? keptOf(el, k) : null;
+      if (kept) fg[el.id.slice(FING_ID.length)] = kept;
+    });
     staves.forEach((st, si) => {
       const ls = lines(st);
       const t = ls.length ? Math.min(...ls.map((l) => l.y)) : top;
@@ -332,7 +451,7 @@ export function measureBoxes(root: Element): { boxes: MeasureBox[]; aspect: numb
         if (n.id && p) notes[n.id] = { x: (p.x + sp * 0.59) * k, y: p.y * k, staff: si };
       });
     });
-    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, ox, oy, staves: staffBounds, notes, busy, ...(Object.keys(th).length ? { th } : {}) });
+    boxes.push({ id: m.id, x: x1 * k, y: top * k, w: (x2 - x1) * k, h: (bottom - top) * k, sp: sp * k, ox, oy, staves: staffBounds, notes, busy, ...(Object.keys(th).length ? { th } : {}), ...(Object.keys(fg).length ? { fg } : {}) });
   });
   return { boxes, aspect };
 }

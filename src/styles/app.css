@@ -6793,3 +6793,16 @@ html[data-vt='fade']::view-transition-new(*) {
     transition: none;
   }
 }
+
+/* Fingering on notes: Verovio keeps room for it (fingerView.ts); the overlay draws the digit. */
+.music-page__svg g.elma-fing {
+  opacity: 0;
+  pointer-events: none;
+}
+.sugg-pop__notes {
+  margin-left: 10px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--note-name);
+}

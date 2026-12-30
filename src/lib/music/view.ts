@@ -2,6 +2,7 @@ import { noteName } from '../annot/model';
 import type { NoteNames } from '../settings';
 import { closest, hasType, HIDDEN, idOf, MeiDoc, NAME_TYPE, parseKeySig, stepIndex } from './mei';
 import { addTheory, type TheoryMarks } from './theoryView';
+import { addFingers, type FingerMarks } from './fingerView';
 import { withExpansion } from './unfold';
 
 // What Verovio engraves is a copy of the stored score, adjusted for the view:
@@ -17,6 +18,8 @@ export type ViewOptions = {
   head?: PrintHead | null;
   /** The 樂理 layer: room for chord numbers above and 積木 brackets below (theoryView.ts). */
   theory?: TheoryMarks | null;
+  /** Fingering on notes: room for it above / below the staves (fingerView.ts). */
+  fingers?: FingerMarks | null;
 };
 
 /** What goes above the music on the first printed page. */
@@ -45,6 +48,7 @@ export function viewCopy(src: MeiDoc, o: ViewOptions): string {
   const labels = doc.all('label').filter((l) => closest(l, 'scoreDef'));
   if (labels.length <= 1) for (const l of [...labels, ...doc.all('labelAbbr')]) l.parentNode?.removeChild(l);
   if (o.theory) addTheory(doc, o.theory);
+  if (o.fingers) addFingers(doc, o.fingers);
   // Play order from the repeat and jump marks as they are now (edits too).
   withExpansion(doc);
   if (o.head) setPrintHead(doc, o.head);
@@ -239,4 +243,21 @@ const ZWSP = /\u200b/g;
  */
 export function widenCjk(mei: string): string {
   return mei.replace(/(<syl\b[^>]*>)([^<]*)(<\/syl>)/g, (_, open: string, text: string, close: string) => open + text.replace(ZWSP, '').replace(CJK, (c) => c + '\u200b') + close);
+}
+
+/** The letter (0 = C … 6 = B) of each pitch class, spelled with sharps / with flats. */
+const SHARP_STEP = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+const FLAT_STEP = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6];
+const LETTERS = 'cdefgab';
+
+/** A note's name as it is shown (after transposing), for the tap popover. */
+export function shownName(doc: MeiDoc | null, noteId: string | undefined, semis: number, flats: boolean, style: NoteNames): string {
+  const note = doc?.el(noteId);
+  if (!doc || !note) return '';
+  const names = style === 'off' ? 'ja' : style;
+  const midi = doc.midi(note);
+  if (!semis) return nameFor(note.getAttribute('pname') ?? 'c', Number(note.getAttribute('oct') ?? 4), midi, names);
+  const sounding = midi + semis;
+  const step = (flats ? FLAT_STEP : SHARP_STEP)[((sounding % 12) + 12) % 12];
+  return nameFor(LETTERS[step], Math.floor(sounding / 12) - 1, sounding, names);
 }

@@ -34,7 +34,9 @@ export function bracketBlocks(a: Analysis): Map<number, string> {
 }
 
 export function theoryMarks(a: Analysis): TheoryMarks {
-  const chords = a.chords.map((c, i) => ({ i, bar: c.bar, note: c.note, beat: c.beat, harm: c.harm, text: `${c.deg} ${c.name}` }));
+  // The layer draws the number in a round pill, wider than the digit Verovio
+  // measures: two more characters keep a chord name clear of the next chord's number.
+  const chords = a.chords.map((c, i) => ({ i, bar: c.bar, note: c.note, beat: c.beat, harm: c.harm, text: `${c.deg}00 ${c.name}` }));
   const brackets = [...bracketBlocks(a).keys()].sort((x, y) => x - y);
   return { key: `${a.id}@${a.at}`, chords, brackets };
 }
