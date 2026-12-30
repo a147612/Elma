@@ -12,7 +12,7 @@ export type Release = { version: string; date: string; notes: string[] };
 export const CHANGELOG: Release[] = [
   {
     version: '0.9.7',
-    date: '2026-12-30T11:30+08:00',
+    date: '2026-12-30T11:05+08:00',
     notes: ['指法不再蓋住音名、和弦和括號：譜會先替指法留好位置，右手在上、左手在下', 'エルマ 建議的指法改成綠色圓底；和弦上疊著的指法點一下會一起打開，一起接受或刪除'],
   },
   {
